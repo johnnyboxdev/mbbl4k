@@ -305,7 +305,7 @@ def setup_rig():
         pole_eb.use_deform = False
         control_names.append(pole_name)
 
-        pole_angles[side] = compute_ik_pole_angle(upper, lower, pole_pos)
+        pole_angles[side] = compute_ik_pole_angle(upper, lower, pole_pos) + math.pi  # flipped so knees bend FORWARD
 
     bpy.ops.object.mode_set(mode="POSE")
 
