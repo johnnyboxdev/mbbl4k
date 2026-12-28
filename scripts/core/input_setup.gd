@@ -1,6 +1,10 @@
 extends Node
-## Bootstraps unified Keyboard/Mouse + Gamepad InputMap actions at startup.
-## Keeps PC Gamepad, Keyboard/Mouse, and future Mobile Touch driving identical actions.
+## Bootstraps NBA 2K14-style Xbox Gamepad + Keyboard/Mouse InputMap actions at startup.
+## Xbox layout:
+## - Left Stick: Move        | RT: Sprint
+## - X: Shoot / Pump Fake    | A: Pass (or Call Ball in shootaround)
+## - Right Stick (Pro-Stick): Crossovers, Behind-the-Back, Pump Fake (flick down), Shoot (hold down)
+## - Y: Reset/Call Ball      | LB: Swap Shot Pack | Back: Toggle Camera
 
 func _ready() -> void:
 	_setup_default_actions()
@@ -32,41 +36,66 @@ func _setup_default_actions() -> void:
 		_joy_axis(JOY_AXIS_LEFT_Y, 1.0),
 	], 0.18)
 
-	# Sprint (Shift, Right Trigger)
+	# Right Stick Pro-Stick (Xbox Right Stick + J/L/I/K keyboard fallback)
+	_ensure_action("rs_left", [
+		_joy_axis(JOY_AXIS_RIGHT_X, -1.0),
+		_key(KEY_J),
+	], 0.15)
+
+	_ensure_action("rs_right", [
+		_joy_axis(JOY_AXIS_RIGHT_X, 1.0),
+		_key(KEY_L),
+	], 0.15)
+
+	_ensure_action("rs_up", [
+		_joy_axis(JOY_AXIS_RIGHT_Y, -1.0),
+		_key(KEY_I),
+	], 0.15)
+
+	_ensure_action("rs_down", [
+		_joy_axis(JOY_AXIS_RIGHT_Y, 1.0),
+		_key(KEY_K),
+	], 0.15)
+
+	# Sprint (Shift, Xbox RT)
 	_ensure_action("sprint", [
 		_key(KEY_SHIFT),
 		_joy_axis(JOY_AXIS_TRIGGER_RIGHT, 1.0),
 	], 0.25)
 
-	# Shoot / Layup / Dunk (Space, Left Click, Xbox X / PS Square, Xbox A / PS Cross)
+	# NBA 2K14 Shoot / Pump Fake (Space, Left Click, Xbox X ONLY — not A!)
 	_ensure_action("shoot", [
 		_key(KEY_SPACE),
 		_mouse(MOUSE_BUTTON_LEFT),
 		_joy_btn(JOY_BUTTON_X),
+	])
+
+	# NBA 2K14 Pass (F, Xbox A) — calls ball back in Phase 1 shootaround when empty-handed
+	_ensure_action("pass_ball", [
+		_key(KEY_F),
 		_joy_btn(JOY_BUTTON_A),
 	])
 
-	# Crossover / Switch Dribble Hand (E, Right Click, Xbox B / PS Circle, RB)
+	# Quick Crossover fallback (E, Right Click, RB)
 	_ensure_action("crossover", [
 		_key(KEY_E),
 		_mouse(MOUSE_BUTTON_RIGHT),
-		_joy_btn(JOY_BUTTON_B),
 		_joy_btn(JOY_BUTTON_RIGHT_SHOULDER),
 	])
 
-	# Call / Reset Ball to Hand (R, Xbox Y / PS Triangle)
+	# Call / Reset Ball to Hand (R, Xbox Y)
 	_ensure_action("reset_ball", [
 		_key(KEY_R),
 		_joy_btn(JOY_BUTTON_Y),
 	])
 
-	# Swap Signature Jumpshot Pack (Tab, LB)
+	# Swap Signature Jumpshot Pack (Tab, Xbox LB)
 	_ensure_action("swap_jumpshot", [
 		_key(KEY_TAB),
 		_joy_btn(JOY_BUTTON_LEFT_SHOULDER),
 	])
 
-	# Toggle Camera Angle: 2K / Broadcast (C, Back/Select)
+	# Toggle Camera Angle: 2K / Broadcast (C, Xbox Back/View)
 	_ensure_action("toggle_camera", [
 		_key(KEY_C),
 		_joy_btn(JOY_BUTTON_BACK),

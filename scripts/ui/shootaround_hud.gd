@@ -81,6 +81,14 @@ func show_hype_callout(text: String, is_make: bool) -> void:
 	_hype_timer = 1.85
 
 
+func show_move_feedback(move_name: String) -> void:
+	if _feedback_label == null:
+		return
+	_feedback_label.text = move_name
+	_feedback_label.add_theme_color_override("font_color", Color(0.58, 0.88, 1.0))
+	_feedback_timer = 0.95
+
+
 func update_stats(stats: ShootaroundStats) -> void:
 	if _stats_label == null or stats == null:
 		return
@@ -165,7 +173,7 @@ func _build_ui() -> void:
 	_camera_label.add_theme_color_override("font_color", Color(0.68, 0.84, 1.0))
 	tr_vbox.add_child(_camera_label)
 
-	# 4. Top-center Release Feedback + Taglish Hype Callout
+	# 4. Top-center Release Feedback + Pinoy Streetball Commentary
 	var center_box := VBoxContainer.new()
 	center_box.anchor_left = 0.5
 	center_box.anchor_right = 0.5
@@ -186,18 +194,18 @@ func _build_ui() -> void:
 
 	_hype_label = Label.new()
 	_hype_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hype_label.add_theme_font_size_override("font_size", 32)
+	_hype_label.add_theme_font_size_override("font_size", 34)
 	_hype_label.add_theme_constant_override("outline_size", 7)
 	_hype_label.add_theme_color_override("font_outline_color", Color(0.04, 0.05, 0.08, 0.95))
 	_hype_label.modulate.a = 0.0
 	center_box.add_child(_hype_label)
 
-	# 5. Bottom-left compact Controls Bar
-	var controls_panel := _make_panel(Vector2(18.0, -54.0), Vector2(890.0, 38.0))
+	# 5. Bottom-left compact Xbox 2K14 Pro-Stick Controls Bar
+	var controls_panel := _make_panel(Vector2(18.0, -54.0), Vector2(1060.0, 38.0))
 	controls_panel.anchor_top = 1.0
 	controls_panel.anchor_bottom = 1.0
 	controls_panel.offset_left = 18.0
-	controls_panel.offset_right = 908.0
+	controls_panel.offset_right = 1078.0
 	controls_panel.offset_top = -54.0
 	controls_panel.offset_bottom = -16.0
 	root.add_child(controls_panel)
@@ -205,8 +213,8 @@ func _build_ui() -> void:
 	var controls_lbl := Label.new()
 	controls_lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
 	controls_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	controls_lbl.text = "WASD/Stick: Move  •  Shift/RT: Sprint  •  Space/LMB/X: Shoot (or Dunk/Layup near rim)  •  E/RMB/B: Crossover  •  R/Y: Call Ball  •  Tab/LB: Shot Pack  •  C: Cam"
-	controls_lbl.add_theme_font_size_override("font_size", 13)
+	controls_lbl.text = "LS: Move  •  RT: Sprint  •  X / RS↓ Hold: Shoot (Tap/Flick: Fake)  •  RS←/→: Crossover  •  RS↙/↘/↑: Behind-Back  •  A: Pass  •  Y: Ball  •  LB: Shot Pack  •  F11: Fullscreen"
+	controls_lbl.add_theme_font_size_override("font_size", 12)
 	controls_lbl.add_theme_color_override("font_color", Color(0.88, 0.91, 0.96))
 	controls_panel.add_child(controls_lbl)
 

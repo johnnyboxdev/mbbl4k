@@ -7,16 +7,20 @@
 2. Unzip Godot to `E:\Godot\` (or anywhere you prefer) and launch it.
 3. Click **Import**, select `project.godot` in this folder, and press **F5** to play!
 
-## Controls (Keyboard/Mouse & Gamepad)
-| Action | Keyboard / Mouse | Gamepad |
+## Controls (NBA 2K14 Xbox Controller & Keyboard/Mouse)
+| Action | Xbox Controller (2K14) | Keyboard / Mouse |
 |---|---|---|
-| **Move** | `W A S D` / Arrow Keys | Left Stick |
-| **Sprint** | `Shift` | `RT` / `R2` |
-| **Shoot (Hold & Release)** / **Layup & Dunk (near rim)** | `Space` / Left Click | `X` (Xbox) / `Square` (PS) / `A` |
-| **Crossover / Switch Hand** | `E` / Right Click | `B` (Xbox) / `Circle` (PS) / `RB` |
-| **Call / Reset Ball to Hand** | `R` | `Y` (Xbox) / `Triangle` (PS) |
-| **Swap Signature Jumpshot Pack** | `Tab` | `LB` / `L1` |
-| **Toggle Camera (2K / Broadcast)** | `C` | Back / Select |
+| **Move** | Left Stick | `W A S D` / Arrow Keys |
+| **Sprint** | `RT` | `Shift` |
+| **Shoot (Hold & Release) / Pump Fake (Tap/Flick)** | `X` or **Right Stick ↓** | `Space` / Left Click / `K` |
+| **Driving Layup / Sprint Dunk (near rim)** | `X` or **Right Stick ↑ / ↓** | `Space` / Left Click |
+| **Crossover (Directional) / In & Out** | **Right Stick ← / →** | `J` / `L` (or `E` / Right Click) |
+| **Behind-the-Back Dribble** | **Right Stick ↙ / ↘ / ↑** | `I` |
+| **Pass (or Call Ball in Shootaround)** | `A` | `F` |
+| **Reset / Call Ball to Hand** | `Y` | `R` |
+| **Swap Signature Jumpshot Pack** | `LB` | `Tab` |
+| **Toggle Camera (2K / Broadcast)** | `Back` / `View` | `C` |
+| **Toggle Fullscreen** | — | `F11` / `Alt + Enter` |
 
 ## Project Structure
 - `data/resources/` & `data/packs/` — Modular `.tres` packs (`JumpShotData`, `DribblePackageData`, `CourtData`)

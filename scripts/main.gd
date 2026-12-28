@@ -27,6 +27,7 @@ func _ready() -> void:
 	player.shot_meter_changed.connect(hud.update_shot_meter)
 	player.shot_released.connect(_on_shot_released)
 	player.jumpshot_pack_changed.connect(hud.update_jumpshot_pack)
+	player.move_triggered.connect(hud.show_move_feedback)
 	player.dunk_slammed.connect(_on_dunk_slammed)
 
 	follow_camera.camera_mode_changed.connect(hud.update_camera_mode)
