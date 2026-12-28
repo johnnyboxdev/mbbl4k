@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="DribblePackageData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://data/resources/dribble_package_data.gd" id="1_dp"]
+
+[resource]
+script = ExtResource("1_dp")
+display_name = "Barangay Street Handle"
+dribble_hz_jog = 1.85
+dribble_hz_sprint = 2.45
+hand_height = 0.96
+hand_side_offset = 0.38
+hand_forward_offset = 0.34
+crossover_duration = 0.24
+crossover_burst_speed = 4.6
+speed_multiplier = 1.0

@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="CourtData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://data/resources/court_data.gd" id="1_cd"]
+
+[resource]
+script = ExtResource("1_cd")
+court_name = "Barangay 4K Covered Half-Court"
+rim_position = Vector3(0.0, 3.05, -5.425)
+rim_radius = 0.2286
+three_point_radius = 6.75
+corner_three_x = 6.60
+court_half_width = 7.5
+baseline_z = -7.0
+halfcourt_z = 7.0
+key_half_width = 2.45
+free_throw_z = -1.20
