@@ -37,6 +37,23 @@ func _ready() -> void:
 	hud.update_stats(stats)
 
 
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		var key_ev: InputEventKey = event as InputEventKey
+		var is_f11: bool = key_ev.physical_keycode == KEY_F11
+		var is_alt_enter: bool = key_ev.alt_pressed and (key_ev.physical_keycode == KEY_ENTER or key_ev.physical_keycode == KEY_KP_ENTER)
+		if is_f11 or is_alt_enter:
+			_toggle_fullscreen()
+
+
+func _toggle_fullscreen() -> void:
+	var mode: DisplayServer.WindowMode = DisplayServer.window_get_mode()
+	if mode == DisplayServer.WINDOW_MODE_FULLSCREEN or mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+	else:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+
+
 func _on_shot_released(plan: ShotSolver.ShotPlan) -> void:
 	stats.record_attempt(plan.is_three)
 	hud.show_release_feedback(plan)
