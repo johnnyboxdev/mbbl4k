@@ -27,6 +27,7 @@
       <select id="template-select" class="preset-select" title="Load a starting court template">
         <option value="">Load Template…</option>
         <option value="barangay_4k">Barangay 4K Classic (Golden Hour)</option>
+        <option value="bario_pogi_sk">Bario Pogi SK Court (Cyan/Yellow + Metal Truss)</option>
         <option value="manila_night">Manila Night Streetball</option>
         <option value="pba_arena">Indoor Hardwood Arena</option>
         <option value="blank_glb">Blank Canvas (Custom 3D GLB Court)</option>
@@ -89,7 +90,7 @@
           </div>
 
           <div class="section-card">
-            <div class="section-title">Atmosphere & Banner</div>
+            <div class="section-title">Atmosphere, Hoop &amp; Banner</div>
             <div class="field">
               <label for="f-lighting">Lighting Preset</label>
               <select id="f-lighting">
@@ -97,6 +98,13 @@
                 <option value="noon_sun">Noon Sun (Bright High-Noon Outdoor)</option>
                 <option value="night_streetball">Night Streetball (Floodlights + Midnight Sky)</option>
                 <option value="indoor_arena">Indoor Arena (Bright Gym Spotlights)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="f-hoop-style">Hoop Stand Style</label>
+              <select id="f-hoop-style">
+                <option value="standard">Standard Barangay Stanchion Pole</option>
+                <option value="portable_metal_truss">Portable Welded Metal Lattice Truss (Pinoy Street)</option>
               </select>
             </div>
             <div class="field">
@@ -127,6 +135,10 @@
               <label class="toggle-item">
                 <span>Procedural Court Lines (3PT / Key)</span>
                 <input id="t-lines" type="checkbox" checked />
+              </label>
+              <label class="toggle-item">
+                <span>Procedural Painted Key Overlay</span>
+                <input id="t-key-overlay" type="checkbox" checked />
               </label>
             </div>
           </div>

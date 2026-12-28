@@ -64,13 +64,42 @@ const TEMPLATES = {
     version: "1.0",
     description: "Classic golden-hour Pinoy Barangay covered half-court.",
     lighting_preset: "golden_hour",
+    hoop_style: "standard",
     banner_text: "MBBL4K  •  BARANGAY COURT",
     show_roof: true,
     show_walls: true,
     show_benches: true,
     show_banner: true,
     show_court_lines: true,
+    show_key_overlay: true,
     colors: { ...DEFAULT_COLORS },
+  },
+  bario_pogi_sk: {
+    id: "bario_pogi_sk_court",
+    name: "Manila — Bario Pogi SK Court",
+    author: "MBBL4K (SK Council Project)",
+    version: "2.0",
+    description: "Authentic Pinoy Barangay Bario Pogi SK Covered Court with cyan/yellow paint and welded tubular metal lattice hoop stand.",
+    lighting_preset: "noon_sun",
+    hoop_style: "portable_metal_truss",
+    banner_text: "BARANGAY BARIO POGI  •  SK COVERED COURT",
+    show_roof: true,
+    show_walls: true,
+    show_benches: true,
+    show_banner: true,
+    show_court_lines: true,
+    show_key_overlay: true,
+    colors: {
+      floor: "#0c91d6",
+      key: "#f6cb16",
+      lines: "#f5f7f8",
+      apron: "#9a958b",
+      walls: "#b67e43",
+      roof: "#d4d8dc",
+      steel: "#3d2a20",
+      banner_bg: "#0e4894",
+      banner_text: "#ffd626",
+    },
   },
   manila_night: {
     id: "manila_night_lights",
@@ -79,12 +108,14 @@ const TEMPLATES = {
     version: "1.0",
     description: "Midnight asphalt streetball under bright Manila floodlights.",
     lighting_preset: "night_streetball",
+    hoop_style: "standard",
     banner_text: "TONDO NIGHTS  •  STREETBALL 4K",
     show_roof: false,
     show_walls: true,
     show_benches: true,
     show_banner: true,
     show_court_lines: true,
+    show_key_overlay: true,
     colors: {
       floor: "#1f242e",
       key: "#d4551f",
@@ -392,6 +423,11 @@ function initFormBindings() {
     onManifestChanged({ updateLighting: true });
   });
 
+  document.getElementById("f-hoop-style").addEventListener("change", (e) => {
+    state.manifest.hoop_style = e.target.value;
+    onManifestChanged({ rebuildCourt: true });
+  });
+
   const bindToggle = (id, key) => {
     const el = document.getElementById(id);
     el.addEventListener("change", () => {
@@ -404,6 +440,7 @@ function initFormBindings() {
   bindToggle("t-benches", "show_benches");
   bindToggle("t-banner", "show_banner");
   bindToggle("t-lines", "show_court_lines");
+  bindToggle("t-key-overlay", "show_key_overlay");
 
   document.getElementById("btn-reset-colors").addEventListener("click", () => {
     state.manifest.colors = { ...DEFAULT_COLORS };
@@ -614,6 +651,7 @@ function syncUIFromState() {
   document.getElementById("f-version").value = m.version;
   document.getElementById("f-desc").value = m.description;
   document.getElementById("f-lighting").value = m.lighting_preset;
+  document.getElementById("f-hoop-style").value = m.hoop_style || "standard";
   document.getElementById("f-banner-text").value = m.banner_text;
 
   document.getElementById("t-roof").checked = Boolean(m.show_roof);
@@ -621,6 +659,7 @@ function syncUIFromState() {
   document.getElementById("t-benches").checked = Boolean(m.show_benches);
   document.getElementById("t-banner").checked = Boolean(m.show_banner);
   document.getElementById("t-lines").checked = Boolean(m.show_court_lines);
+  document.getElementById("t-key-overlay").checked = m.show_key_overlay !== false;
 
   // Colors
   for (const item of COLOR_FIELDS) {
@@ -1082,66 +1121,166 @@ function makeBannerCanvasTexture(text, bgHex, fgHex) {
   return vp.bannerTex;
 }
 
+function addThreePipe(parent, p0, p1, radius, mat) {
+  const v0 = new THREE.Vector3(...p0);
+  const v1 = new THREE.Vector3(...p1);
+  const diff = new THREE.Vector3().subVectors(v1, v0);
+  const len = diff.length();
+  if (len < 0.001) return;
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 8), mat);
+  mesh.position.copy(v0).add(v1).multiplyScalar(0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), diff.normalize());
+  mesh.castShadow = true;
+  parent.add(mesh);
+}
+
 function buildRegulationHoop() {
-  vp.hoopGroup.clear();
-  const steelMat = new THREE.MeshStandardMaterial({ color: 0x222938, roughness: 0.45, metalness: 0.65 });
-  const padMat = new THREE.MeshStandardMaterial({ color: 0x162447, roughness: 0.8 });
+  disposeGroup(vp.hoopGroup);
+  const isTruss = state.manifest.hoop_style === "portable_metal_truss";
 
-  // Support Pole behind baseline (Z = -7.25)
-  const pole = new THREE.Mesh(new THREE.BoxGeometry(0.26, 3.6, 0.26), steelMat);
-  pole.position.set(0, 1.8, -7.25);
-  pole.castShadow = true;
-  vp.hoopGroup.add(pole);
+  if (isTruss) {
+    // Pinoy portable welded galvanized steel tubular lattice truss stand
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0xaab4be, roughness: 0.42, metalness: 0.72 });
+    const rustMat = new THREE.MeshStandardMaterial({ color: 0x8a4b2a, roughness: 0.78, metalness: 0.35 });
+    const concMat = new THREE.MeshStandardMaterial({ color: 0x76746e, roughness: 0.94 });
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1d2024, roughness: 0.85 });
 
-  // Pole padding
-  const pad = new THREE.Mesh(new THREE.BoxGeometry(0.36, 2.1, 0.36), padMat);
-  pad.position.set(0, 1.05, -7.25);
-  vp.hoopGroup.add(pad);
+    const hw = 0.62;
+    const zF = -7.20;
+    const zB = -8.48;
+    const zTB = -8.10;
+    const y0 = 0.13;
+    const yM = 1.12;
+    const yTF = 2.15;
+    const yTB = 2.02;
 
-  // Extension Boom
-  const boom = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 1.55), steelMat);
-  boom.position.set(0, 3.35, -6.55);
-  boom.castShadow = true;
-  vp.hoopGroup.add(boom);
+    for (const sx of [-hw, hw]) {
+      for (const sz of [zF, zB]) {
+        const w = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.05, 12), wheelMat);
+        w.rotation.z = Math.PI / 2;
+        w.position.set(sx, 0.068, sz);
+        vp.hoopGroup.add(w);
+      }
+    }
+
+    addThreePipe(vp.hoopGroup, [-hw, y0, zF], [hw, y0, zF], 0.032, steelMat);
+    addThreePipe(vp.hoopGroup, [-hw, y0, zB], [hw, y0, zB], 0.032, steelMat);
+    addThreePipe(vp.hoopGroup, [-hw, y0, zF], [-hw, y0, zB], 0.032, steelMat);
+    addThreePipe(vp.hoopGroup, [hw, y0, zF], [hw, y0, zB], 0.032, steelMat);
+
+    // Concrete counterweight blocks
+    for (let r = 0; r < 3; r++) {
+      const blk = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.14, 0.54), concMat);
+      blk.position.set(0, y0 + 0.10 + r * 0.155, zB + 0.34);
+      vp.hoopGroup.add(blk);
+    }
+
+    for (const sx of [-hw, hw]) {
+      const pFB = [sx, y0, zF];
+      const pBB = [sx, y0, zB];
+      const pFM = [sx, yM, zF];
+      const pBM = [sx, yM, (zB + zTB) * 0.5];
+      const pFT = [sx, yTF, zF];
+      const pBT = [sx, yTB, zTB];
+      addThreePipe(vp.hoopGroup, pFB, pFT, 0.032, steelMat);
+      addThreePipe(vp.hoopGroup, pBB, pBT, 0.032, steelMat);
+      addThreePipe(vp.hoopGroup, pFM, pBM, 0.02, steelMat);
+      addThreePipe(vp.hoopGroup, pFT, pBT, 0.03, steelMat);
+      addThreePipe(vp.hoopGroup, pFB, pBM, 0.02, steelMat);
+      addThreePipe(vp.hoopGroup, pBB, pFM, 0.02, rustMat);
+      addThreePipe(vp.hoopGroup, pFM, pBT, 0.02, steelMat);
+      addThreePipe(vp.hoopGroup, pBM, pFT, 0.02, rustMat);
+
+      // Angled truss boom up to backboard
+      const xBB = sx > 0 ? 0.56 : -0.56;
+      const l0 = new THREE.Vector3(sx, yTF, zF);
+      const l1 = new THREE.Vector3(xBB, 3.01, -5.88);
+      const u0 = new THREE.Vector3(sx, yTB, zTB);
+      const u1 = new THREE.Vector3(xBB, 3.77, -5.88);
+      addThreePipe(vp.hoopGroup, l0.toArray(), l1.toArray(), 0.032, steelMat);
+      addThreePipe(vp.hoopGroup, u0.toArray(), u1.toArray(), 0.032, rustMat);
+      for (let i = 0; i < 4; i++) {
+        const t0 = i / 4;
+        const t1 = (i + 1) / 4;
+        const pa = new THREE.Vector3().lerpVectors(l0, l1, t0);
+        const pb = new THREE.Vector3().lerpVectors(u0, u1, t0);
+        const pc = new THREE.Vector3().lerpVectors(l0, l1, t1);
+        const pd = new THREE.Vector3().lerpVectors(u0, u1, t1);
+        addThreePipe(vp.hoopGroup, pa.toArray(), pd.toArray(), 0.018, steelMat);
+        addThreePipe(vp.hoopGroup, pb.toArray(), pc.toArray(), 0.018, i % 2 ? rustMat : steelMat);
+      }
+    }
+    addThreePipe(vp.hoopGroup, [-hw, yM, zF], [hw, yM, zF], 0.02, steelMat);
+    addThreePipe(vp.hoopGroup, [-hw, yTF, zF], [hw, yTF, zF], 0.03, steelMat);
+    addThreePipe(vp.hoopGroup, [-hw, yTB, zTB], [hw, yTB, zTB], 0.03, steelMat);
+    // Rear X-brace behind acrylic glass
+    addThreePipe(vp.hoopGroup, [-0.85, 3.88, -5.86], [0, 3.06, -5.86], 0.022, steelMat);
+    addThreePipe(vp.hoopGroup, [0.85, 3.88, -5.86], [0, 3.06, -5.86], 0.022, steelMat);
+  } else {
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x222938, roughness: 0.45, metalness: 0.65 });
+    const padMat = new THREE.MeshStandardMaterial({ color: 0x162447, roughness: 0.8 });
+
+    // Support Pole behind baseline (Z = -7.25)
+    const pole = new THREE.Mesh(new THREE.BoxGeometry(0.26, 3.6, 0.26), steelMat);
+    pole.position.set(0, 1.8, -7.25);
+    pole.castShadow = true;
+    vp.hoopGroup.add(pole);
+
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.36, 2.1, 0.36), padMat);
+    pad.position.set(0, 1.05, -7.25);
+    vp.hoopGroup.add(pad);
+
+    const boom = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 1.55), steelMat);
+    boom.position.set(0, 3.35, -6.55);
+    boom.castShadow = true;
+    vp.hoopGroup.add(boom);
+  }
 
   // Backboard Glass (1.80m × 1.05m at Z = -5.80, center Y = 3.40)
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: 0xdff2ff,
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.28,
     roughness: 0.08,
     metalness: 0.05,
   });
-  const glass = new THREE.Mesh(new THREE.BoxGeometry(1.80, 1.05, 0.05), glassMat);
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(1.80, 1.05, 0.04), glassMat);
   glass.position.set(0, 3.40, -5.825);
   vp.hoopGroup.add(glass);
 
-  // White Backboard Frame & Shooter's Square
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0xf5f5f2, roughness: 0.4 });
+  // Backboard Frame & Shooter's Square (maroon on truss style, white on standard)
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: isTruss ? 0x7d2224 : 0xf5f5f2,
+    roughness: 0.4,
+  });
   const addBar = (w, h, x, y, z) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.06), frameMat);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.055), frameMat);
     m.position.set(x, y, z);
     vp.hoopGroup.add(m);
   };
-  addBar(1.84, 0.045, 0, 3.925, -5.82);
-  addBar(1.84, 0.045, 0, 2.875, -5.82);
-  addBar(0.045, 1.08, -0.90, 3.40, -5.82);
-  addBar(0.045, 1.08, 0.90, 3.40, -5.82);
+  addBar(1.84, 0.05, 0, 3.925, -5.82);
+  addBar(1.84, 0.05, 0, 2.875, -5.82);
+  addBar(0.05, 1.08, -0.90, 3.40, -5.82);
+  addBar(0.05, 1.08, 0.90, 3.40, -5.82);
   // Shooter's Square (0.59m × 0.45m)
-  addBar(0.61, 0.035, 0, 3.48, -5.79);
-  addBar(0.61, 0.035, 0, 3.05, -5.79);
-  addBar(0.035, 0.45, -0.295, 3.265, -5.79);
-  addBar(0.035, 0.45, 0.295, 3.265, -5.79);
+  addBar(0.61, 0.036, 0, 3.48, -5.79);
+  addBar(0.61, 0.036, 0, 3.05, -5.79);
+  addBar(0.036, 0.45, -0.295, 3.265, -5.79);
+  addBar(0.036, 0.45, 0.295, 3.265, -5.79);
 
   // Backboard Mod Logo Overlay Quad
-  const logoGeo = new THREE.PlaneGeometry(1.72, 0.98);
+  const logoGeo = new THREE.PlaneGeometry(1.76, 1.01);
   const logoMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 1.0, visible: false });
   vp.backboardLogoMesh = new THREE.Mesh(logoGeo, logoMat);
   vp.backboardLogoMesh.position.set(0, 3.40, -5.785);
   vp.hoopGroup.add(vp.backboardLogoMesh);
 
-  // Regulation Orange Rim at (0, 3.05, -5.425), radius 0.2286m
-  const rimMat = new THREE.MeshStandardMaterial({ color: 0xff5500, roughness: 0.35, metalness: 0.6 });
+  // Regulation Rim at (0, 3.05, -5.425), radius 0.2286m
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: isTruss ? 0x9e3126 : 0xff5500,
+    roughness: 0.35,
+    metalness: 0.72,
+  });
   const rim = new THREE.Mesh(new THREE.TorusGeometry(0.2286, 0.014, 12, 32), rimMat);
   rim.rotation.x = Math.PI / 2;
   rim.position.set(0, 3.05, -5.425);
@@ -1174,6 +1313,7 @@ function disposeGroup(group) {
 function rebuildProceduralCourt() {
   if (!vp.ready) return;
   disposeGroup(vp.proceduralGroup);
+  buildRegulationHoop();
 
   const m = state.manifest;
   const col = m.colors;
@@ -1218,16 +1358,18 @@ function rebuildProceduralCourt() {
 
   // 3. Key / Painted Lane (4.9m × 5.8m)
   const keyTex = getThreeTexture(m.textures.key);
-  const keyMat = new THREE.MeshStandardMaterial({
-    color: keyTex ? 0xffffff : col.key,
-    map: keyTex || null,
-    roughness: 0.5,
-  });
-  const keyMesh = new THREE.Mesh(new THREE.PlaneGeometry(4.9, 5.8), keyMat);
-  keyMesh.rotation.x = -Math.PI / 2;
-  keyMesh.position.set(0, 0.005, -4.1);
-  keyMesh.receiveShadow = true;
-  vp.proceduralGroup.add(keyMesh);
+  if (m.show_key_overlay !== false || keyTex) {
+    const keyMat = new THREE.MeshStandardMaterial({
+      color: keyTex ? 0xffffff : col.key,
+      map: keyTex || null,
+      roughness: 0.5,
+    });
+    const keyMesh = new THREE.Mesh(new THREE.PlaneGeometry(4.9, 5.8), keyMat);
+    keyMesh.rotation.x = -Math.PI / 2;
+    keyMesh.position.set(0, 0.005, -4.1);
+    keyMesh.receiveShadow = true;
+    vp.proceduralGroup.add(keyMesh);
+  }
 
   // 4. Procedural Regulation Lines (3PT Arc, Key Outline, Free Throw Circle, Boundary)
   if (m.show_court_lines) {

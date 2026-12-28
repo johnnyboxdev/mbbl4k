@@ -65,9 +65,10 @@ func apply_court_mod(entry: CourtModLoader.CourtModEntry) -> void:
 
 	_setup_environment(str(m.get("lighting_preset", "golden_hour")))
 
-	# Optional custom backboard logo texture
+	# Hoop stanchion style ("standard" | "portable_metal_truss") & optional backboard decal texture
 	var bb_tex: Texture2D = CourtModLoader.load_mod_texture(entry, str(textures.get("backboard", "")))
 	if hoop != null:
+		hoop.set_hoop_style(str(m.get("hoop_style", "standard")))
 		hoop.set_backboard_logo_texture(bb_tex)
 
 	# Build procedural court slab (always present as clean fallback or textured surface)
@@ -78,8 +79,9 @@ func apply_court_mod(entry: CourtModLoader.CourtModEntry) -> void:
 
 	var custom_glb_path: String = str(m.get("custom_court_glb", "")).strip_edges()
 	var has_custom_court_glb: bool = not custom_glb_path.is_empty()
+	var show_key_overlay: bool = bool(m.get("show_key_overlay", true))
 
-	_build_ground_and_court(colors, floor_tex, key_tex, apron_tex, has_custom_court_glb)
+	_build_ground_and_court(colors, floor_tex, key_tex, apron_tex, has_custom_court_glb, show_key_overlay)
 
 	if bool(m.get("show_court_lines", true)):
 		_build_court_lines(colors)
@@ -236,7 +238,8 @@ func _build_ground_and_court(
 	floor_tex: Texture2D,
 	key_tex: Texture2D,
 	apron_tex: Texture2D,
-	hide_procedural_slab: bool
+	hide_procedural_slab: bool,
+	show_key_overlay: bool = true
 ) -> void:
 	if hide_procedural_slab:
 		return
@@ -265,33 +268,35 @@ func _build_ground_and_court(
 	var court_center_z: float = (court_data.baseline_z + court_data.halfcourt_z) * 0.5
 	_visual_container.add_child(_make_plane_slab(Vector2(court_w, court_l), Vector3(0.0, 0.001, court_center_z), court_mat))
 
-	# Paint / Key surface (supports custom key texture!)
-	var key_mat := StandardMaterial3D.new()
-	key_mat.albedo_color = Color.WHITE if key_tex != null else _hex(colors, "key", "#ad2629")
-	if key_tex != null:
-		key_mat.albedo_texture = key_tex
-	key_mat.roughness = 0.42
-	key_mat.clearcoat_enabled = true
-	key_mat.clearcoat = 0.30
+	# Paint / Key surface (skipped when full painted floor_tex disables overlay)
+	if show_key_overlay or key_tex != null:
+		var key_mat := StandardMaterial3D.new()
+		key_mat.albedo_color = Color.WHITE if key_tex != null else _hex(colors, "key", "#ad2629")
+		if key_tex != null:
+			key_mat.albedo_texture = key_tex
+		key_mat.roughness = 0.42
+		key_mat.clearcoat_enabled = true
+		key_mat.clearcoat = 0.30
 
-	var key_len: float = court_data.free_throw_z - court_data.baseline_z
-	var key_cz: float = (court_data.baseline_z + court_data.free_throw_z) * 0.5
-	_visual_container.add_child(_make_plane_slab(Vector2(court_data.key_half_width * 2.0, key_len), Vector3(0.0, 0.004, key_cz), key_mat))
+		var key_len: float = court_data.free_throw_z - court_data.baseline_z
+		var key_cz: float = (court_data.baseline_z + court_data.free_throw_z) * 0.5
+		_visual_container.add_child(_make_plane_slab(Vector2(court_data.key_half_width * 2.0, key_len), Vector3(0.0, 0.004, key_cz), key_mat))
 
-	# Center accent semi-circle at half-court
-	var gold_mat := StandardMaterial3D.new()
-	gold_mat.albedo_color = _hex(colors, "banner_bg", "#ebb829")
-	gold_mat.roughness = 0.46
-	var center_disc := MeshInstance3D.new()
-	var disc_mesh := CylinderMesh.new()
-	disc_mesh.top_radius = 1.80
-	disc_mesh.bottom_radius = 1.80
-	disc_mesh.height = 0.008
-	disc_mesh.radial_segments = 36
-	center_disc.mesh = disc_mesh
-	center_disc.material_override = gold_mat
-	center_disc.position = Vector3(0.0, 0.001, court_data.halfcourt_z)
-	_visual_container.add_child(center_disc)
+	# Center accent semi-circle at half-court (skipped when custom floor handles center logo)
+	if show_key_overlay:
+		var gold_mat := StandardMaterial3D.new()
+		gold_mat.albedo_color = _hex(colors, "banner_bg", "#ebb829")
+		gold_mat.roughness = 0.46
+		var center_disc := MeshInstance3D.new()
+		var disc_mesh := CylinderMesh.new()
+		disc_mesh.top_radius = 1.80
+		disc_mesh.bottom_radius = 1.80
+		disc_mesh.height = 0.008
+		disc_mesh.radial_segments = 36
+		center_disc.mesh = disc_mesh
+		center_disc.material_override = gold_mat
+		center_disc.position = Vector3(0.0, 0.001, court_data.halfcourt_z)
+		_visual_container.add_child(center_disc)
 
 
 func _build_court_lines(colors: Dictionary) -> void:
