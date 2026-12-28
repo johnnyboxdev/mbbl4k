@@ -43,8 +43,9 @@ var _idle_breath: float = 0.0
 
 
 ## Blender-exported character (Godot humanoid skeleton). If missing, the procedural rig is used.
-const MODEL_PATH: String = "res://assets/characters/mbbl4k_player14.glb"
+const MODEL_PATH: String = "res://assets/characters/adam.glb"
 const ANIM_IDLE: String = "Idle_Ready"
+const ANIM_IDLE_OFFBALL: String = "Idle_Offball"
 const ANIM_JUMPER: String = "Jumper_Longbomb"
 
 var _model: Node3D
@@ -80,7 +81,7 @@ func _try_load_model() -> void:
 		return
 	if pelvis != null:
 		pelvis.visible = false
-	for anim_name in [ANIM_IDLE]:
+	for anim_name in [ANIM_IDLE, ANIM_IDLE_OFFBALL]:
 		if _model_anim.has_animation(anim_name):
 			_model_anim.get_animation(anim_name).loop_mode = Animation.LOOP_LINEAR
 	print("Rig: imported model active. Animations: ", _model_anim.get_animation_list())
@@ -116,8 +117,12 @@ func _update_model(anim: Dictionary) -> void:
 			if _model_anim.has_animation(ANIM_JUMPER):
 				_model_anim.play(ANIM_JUMPER, 0.08)
 				_model_anim.seek(0.0, true)
-	elif _model_anim.current_animation != ANIM_IDLE or not _model_anim.is_playing():
-		_play_model(ANIM_IDLE)
+	else:
+		var want: String = ANIM_IDLE if bool(anim.get("has_ball", true)) else ANIM_IDLE_OFFBALL
+		if not _model_anim.has_animation(want):
+			want = ANIM_IDLE
+		if _model_anim.current_animation != want or not _model_anim.is_playing():
+			_play_model(want)
 	_model_prev_state = state
 
 
