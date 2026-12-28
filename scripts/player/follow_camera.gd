@@ -17,6 +17,7 @@ var ball_ref: Basketball
 
 var _shake_trauma: float = 0.0
 var _initialized: bool = false
+var _current_look: Vector3 = Vector3.ZERO
 
 
 func setup(player: HoopsPlayer, court: BarangayCourt, ball: Basketball) -> void:
@@ -52,30 +53,25 @@ func _process(delta: float) -> void:
 	var desired_look: Vector3
 
 	if mode == CameraMode.CAM_2K:
-		# Classic 2K behind-the-arc view looking toward the rim with subtle player tracking.
+		# Classic 2K behind-the-arc view looking steadily at the player & rim (no post-bucket snap!).
 		var desired_x: float = clampf(p_pos.x * 0.58, -4.6, 4.6)
 		var desired_z: float = maxf(p_pos.z + 5.9, 1.6)
 		var desired_y: float = 4.25 + clampf((desired_z - 3.0) * 0.14, 0.0, 1.15)
 		desired_pos = Vector3(desired_x, desired_y, desired_z)
-
-		var focus_target: Vector3 = p_pos.lerp(Vector3(rim.x, 2.25, rim.z), 0.52)
-		if ball_ref != null and ball_ref.state == Basketball.BallState.SHOT_FLIGHT:
-			focus_target = focus_target.lerp(ball_ref.global_position, 0.25)
-		desired_look = focus_target
+		desired_look = p_pos.lerp(Vector3(rim.x, 2.25, rim.z), 0.52)
 	else:
 		# Classic TV Broadcast angle from the right sideline looking across the half-court.
 		var track_z: float = clampf(p_pos.z * 0.45 - 0.8, -3.5, 2.5)
 		desired_pos = Vector3(13.2, 6.2, track_z)
-		var focus_target: Vector3 = Vector3(p_pos.x * 0.55, 1.45, lerpf(p_pos.z, rim.z, 0.42))
-		if ball_ref != null and ball_ref.state == Basketball.BallState.SHOT_FLIGHT:
-			focus_target = focus_target.lerp(ball_ref.global_position, 0.22)
-		desired_look = focus_target
+		desired_look = Vector3(p_pos.x * 0.55, 1.45, lerpf(p_pos.z, rim.z, 0.42))
 
 	if not _initialized:
 		global_position = desired_pos
+		_current_look = desired_look
 		_initialized = true
 	else:
 		global_position = global_position.lerp(desired_pos, minf(delta * 5.8, 1.0))
+		_current_look = _current_look.lerp(desired_look, minf(delta * 6.5, 1.0))
 
 	if _shake_trauma > 0.001:
 		var mag: float = _shake_trauma * _shake_trauma * 0.24
@@ -86,4 +82,4 @@ func _process(delta: float) -> void:
 		)
 		_shake_trauma = maxf(_shake_trauma - delta * 2.8, 0.0)
 
-	look_at(desired_look, Vector3.UP)
+	look_at(_current_look, Vector3.UP)
