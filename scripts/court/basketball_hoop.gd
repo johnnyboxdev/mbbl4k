@@ -130,8 +130,8 @@ func _build_structure() -> void:
 	_backboard_body.collision_layer = 1 << 4 # Layer 5: Backboard
 	_backboard_body.collision_mask = 0
 	var bb_phys := PhysicsMaterial.new()
-	bb_phys.bounce = 0.62
-	bb_phys.friction = 0.25
+	bb_phys.bounce = 0.0
+	bb_phys.friction = 0.45
 	_backboard_body.physics_material_override = bb_phys
 	_backboard_body.position = Vector3(0.0, RIM_HEIGHT + 0.36, BACKBOARD_Z_OFFSET - 0.03)
 	add_child(_backboard_body)
@@ -212,8 +212,8 @@ func _build_rim_and_net() -> void:
 	_rim_body.collision_layer = 1 << 3 # Layer 4: HoopRim
 	_rim_body.collision_mask = 0
 	var rim_phys := PhysicsMaterial.new()
-	rim_phys.bounce = 0.74
-	rim_phys.friction = 0.22
+	rim_phys.bounce = 0.0
+	rim_phys.friction = 0.35
 	_rim_body.physics_material_override = rim_phys
 	_rim_body.position = Vector3(0.0, RIM_HEIGHT, 0.0)
 	add_child(_rim_body)

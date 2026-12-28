@@ -43,11 +43,12 @@ func _ready() -> void:
 	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 	angular_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 	linear_damp = 0.0
-	angular_damp = 0.08
+	angular_damp = 0.06
 
+	# Real NBA/FIBA basketball COR on concrete/hardwood (~0.73 => each bounce is ~53% previous height).
 	var phys := PhysicsMaterial.new()
-	phys.bounce = 0.78
-	phys.friction = 0.52
+	phys.bounce = 0.73
+	phys.friction = 0.75
 	physics_material_override = phys
 
 	_build_visual_and_collider()
@@ -71,6 +72,40 @@ func _physics_process(delta: float) -> void:
 		if not _shot_resolved_emitted and _shot_elapsed > 0.65:
 			if global_position.y <= BALL_RADIUS + 0.08 or _shot_elapsed > 2.6:
 				_resolve_shot(false)
+
+	# Authentic NBA 2K court settle -> smooth roll -> natural stop physics!
+	if state == BallState.LOOSE_REBOUND:
+		_apply_court_roll_and_settle(delta)
+
+
+func _apply_court_roll_and_settle(delta: float) -> void:
+	var near_floor: bool = global_position.y <= BALL_RADIUS + 0.045
+	if not near_floor:
+		return
+
+	# Kill tiny endless micro-hops so the basketball transitions cleanly into a roll.
+	if absf(linear_velocity.y) < 1.15:
+		linear_velocity.y = 0.0
+		if global_position.y < BALL_RADIUS:
+			global_position.y = BALL_RADIUS
+
+	# Smooth floor rolling deceleration + true no-slip rolling spin.
+	if absf(linear_velocity.y) < 0.25:
+		var horiz := Vector3(linear_velocity.x, 0.0, linear_velocity.z)
+		var speed: float = horiz.length()
+		if speed < 0.08:
+			linear_velocity = Vector3.ZERO
+			angular_velocity = angular_velocity.lerp(Vector3.ZERO, minf(delta * 12.0, 1.0))
+		else:
+			# Natural hardwood/concrete rolling resistance (gradual roll that slows to a clean rest).
+			var decel: float = 1.05 + speed * 0.22
+			var new_speed: float = maxf(speed - decel * delta, 0.0)
+			var new_horiz: Vector3 = horiz.normalized() * new_speed
+			linear_velocity.x = new_horiz.x
+			linear_velocity.z = new_horiz.z
+			# Sync visual roll angular velocity: omega = (UP x v) / R
+			var roll_omega: Vector3 = Vector3.UP.cross(new_horiz) / BALL_RADIUS
+			angular_velocity = angular_velocity.lerp(roll_omega, minf(delta * 16.0, 1.0))
 
 
 func set_controlled() -> void:
@@ -107,7 +142,7 @@ func launch_shot(start_pos: Vector3, plan: ShotSolver.ShotPlan, hoop: Basketball
 	state = BallState.SHOT_FLIGHT
 	# Zero air drag during ballistic flight so ShotSolver's exact parabola hits the rim cleanly!
 	linear_damp = 0.0
-	angular_damp = 0.05
+	angular_damp = 0.04
 	freeze = false
 	global_position = start_pos
 	collision_layer = LAYER_BALL
@@ -137,6 +172,8 @@ func mark_scored() -> void:
 	_shot_scored = true
 	_swish_passthrough_active = false
 	collision_mask = LAYER_FLOOR | LAYER_RIM | LAYER_BACKBOARD
+	# Authentic nylon net drag: catches horizontal drift so the ball drops softly under the basket!
+	linear_velocity = Vector3(linear_velocity.x * 0.42, linear_velocity.y * 0.72, linear_velocity.z * 0.42)
 	_resolve_shot(true)
 
 
@@ -157,7 +194,9 @@ func _resolve_shot(made: bool) -> void:
 		return
 	_shot_resolved_emitted = true
 	state = BallState.LOOSE_REBOUND
-	linear_damp = 0.20
+	# Keep air drag near zero so rebound arcs stay crisp; rolling resistance happens on the floor.
+	linear_damp = 0.02
+	angular_damp = 0.12
 	collision_mask = LAYER_FLOOR | LAYER_RIM | LAYER_BACKBOARD
 	shot_resolved.emit(made, active_plan)
 
@@ -165,20 +204,25 @@ func _resolve_shot(made: bool) -> void:
 func _on_body_entered(body: Node) -> void:
 	var now: float = Time.get_ticks_msec() * 0.001
 	var speed: float = linear_velocity.length()
-	if speed < 0.75:
+	if speed < 0.85:
 		return
 
 	if body.name == "RimBody":
+		# Real steel rim absorbs a bit of energy so rebounds aren't hyper-bouncy.
+		linear_velocity *= 0.86
 		if hoop_ref != null:
 			hoop_ref.notify_rim_contact(speed)
 		_play_contact_sfx(_sfx_rim, now, -5.0, 0.92, 1.12)
 	elif body.name == "BackboardBody":
+		# Tempered glass softens hard banks slightly like NBA 2K shooter's touch.
+		linear_velocity *= 0.82
 		if hoop_ref != null:
 			hoop_ref.notify_backboard_contact(speed)
 		_play_contact_sfx(_sfx_backboard, now, -6.0, 0.95, 1.05)
 	elif body.name == "CourtFloorBody":
-		var vol: float = clampf(lerpf(-18.0, -2.0, speed / 9.0), -18.0, -2.0)
-		_play_contact_sfx(_sfx_bounce, now, vol, 0.94, 1.06)
+		if absf(linear_velocity.y) > 0.75:
+			var vol: float = clampf(lerpf(-18.0, -2.0, absf(linear_velocity.y) / 8.0), -18.0, -2.0)
+			_play_contact_sfx(_sfx_bounce, now, vol, 0.94, 1.06)
 
 
 func _play_contact_sfx(

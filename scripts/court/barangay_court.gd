@@ -93,8 +93,9 @@ func _build_ground_and_court() -> void:
 	floor_body.collision_layer = 1
 	floor_body.collision_mask = 0
 	var floor_phys := PhysicsMaterial.new()
-	floor_phys.bounce = 0.78
-	floor_phys.friction = 0.65
+	# Godot combines bounce additively (ball + floor), so floor stays 0.0 and Basketball owns the 0.73 COR!
+	floor_phys.bounce = 0.0
+	floor_phys.friction = 0.82
 	floor_body.physics_material_override = floor_phys
 
 	var floor_col := CollisionShape3D.new()
