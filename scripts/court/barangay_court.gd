@@ -15,6 +15,7 @@ var active_mod: CourtModLoader.CourtModEntry
 var _visual_container: Node3D
 var _env_container: Node3D
 var _floor_body: StaticBody3D
+var _occluders: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -42,6 +43,46 @@ func _ready() -> void:
 	apply_court_mod(default_entry)
 
 
+func _process(delta: float) -> void:
+	if _occluders.is_empty():
+		return
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	if cam == null:
+		return
+
+	var cam_pos: Vector3 = cam.global_position
+	var cam_on_right: bool = cam_pos.x > 7.0
+	var cam_on_left: bool = cam_pos.x < -7.0
+	var blend: float = minf(delta * 10.0, 1.0)
+
+	for item: Dictionary in _occluders:
+		var side: String = str(item["side"])
+		var center: Vector3 = item["center"]
+		var fade_dist: float = float(item["fade_dist"])
+
+		var should_hide: bool = false
+		if side == "right" and cam_on_right:
+			should_hide = true
+		elif side == "left" and cam_on_left:
+			should_hide = true
+		elif cam_pos.distance_to(center) < fade_dist:
+			should_hide = true
+
+		var target_t: float = 1.0 if should_hide else 0.0
+		var cur_t: float = lerpf(float(item["t"]), target_t, blend)
+		if absf(cur_t - target_t) < 0.01:
+			cur_t = target_t
+		item["t"] = cur_t
+
+		var meshes: Array = item["meshes"]
+		for m_var: Variant in meshes:
+			if is_instance_valid(m_var) and m_var is MeshInstance3D:
+				var mi: MeshInstance3D = m_var as MeshInstance3D
+				mi.transparency = cur_t
+				mi.visible = cur_t < 0.96
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if cur_t > 0.35 else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+
+
 func get_rim_position() -> Vector3:
 	if hoop != null:
 		return hoop.get_rim_world_position()
@@ -53,6 +94,7 @@ func apply_court_mod(entry: CourtModLoader.CourtModEntry) -> void:
 		return
 	active_mod = entry
 	var m: Dictionary = entry.manifest
+	_occluders.clear()
 
 	# Clear previous swappable visuals & environment cleanly.
 	for child: Node in _visual_container.get_children():
@@ -100,10 +142,17 @@ func apply_court_mod(entry: CourtModLoader.CourtModEntry) -> void:
 		has_buildings
 	)
 
+	# Curved forced-perspective Skyline Cutout Panorama rings (e.g. BGC/Makati CBD + Sierra Madre!)
+	var skyline_rel: String = str(m.get("skyline_texture", "")).strip_edges()
+	var skyline_mid_rel: String = str(m.get("skyline_mid_texture", "")).strip_edges()
+	var has_skyline: bool = not skyline_rel.is_empty() or not skyline_mid_rel.is_empty()
+	if has_skyline:
+		_build_skyline_panorama(entry, skyline_rel, skyline_mid_rel)
+
 	# Lightweight background streetscape (Manila concrete road, utility poles, distant trees)
 	var backdrop_mode: String = str(m.get("street_backdrop", "")).strip_edges()
 	if not backdrop_mode.is_empty() or has_buildings:
-		_build_street_backdrop(backdrop_mode)
+		_build_street_backdrop(backdrop_mode, not has_skyline)
 
 	# Lightweight low-poly storefront/neighborhood buildings with custom facade PNGs!
 	if buildings_raw is Array:
@@ -412,9 +461,16 @@ func _build_barangay_structure(
 	var pillar_x: float = 9.4
 	if show_roof:
 		for side: float in [-1.0, 1.0]:
+			var side_tag: String = "right" if side > 0.0 else "left"
+			var side_beam_meshes: Array[MeshInstance3D] = []
 			for z_pos: float in [-7.6, -2.5, 2.5, 7.6]:
-				_visual_container.add_child(_make_box(Vector3(0.32, 7.2, 0.32), Vector3(side * pillar_x, 3.6, z_pos), steel_mat))
-			_visual_container.add_child(_make_box(Vector3(0.28, 0.35, 16.5), Vector3(side * pillar_x, 7.1, 0.0), steel_mat))
+				var col_mesh: MeshInstance3D = _make_box(Vector3(0.32, 7.2, 0.32), Vector3(side * pillar_x, 3.6, z_pos), steel_mat)
+				_visual_container.add_child(col_mesh)
+				_register_occluder(side_tag, Vector3(side * pillar_x, 3.6, z_pos), [col_mesh], 6.8)
+			var rail_mesh: MeshInstance3D = _make_box(Vector3(0.28, 0.35, 16.5), Vector3(side * pillar_x, 7.1, 0.0), steel_mat)
+			_visual_container.add_child(rail_mesh)
+			side_beam_meshes.append(rail_mesh)
+			_register_occluder(side_tag, Vector3(side * pillar_x, 7.1, 0.0), side_beam_meshes, 5.5)
 
 		for z_pos: float in [-7.6, -2.5, 2.5, 7.6]:
 			_visual_container.add_child(_make_box(Vector3(pillar_x * 2.0 + 0.4, 0.24, 0.24), Vector3(0.0, 7.25, z_pos), steel_mat))
@@ -482,53 +538,118 @@ func _build_barangay_structure(
 
 	if show_benches:
 		for side: float in [-1.0, 1.0]:
-			_visual_container.add_child(_make_box(Vector3(0.55, 0.45, 4.2), Vector3(side * 8.65, 0.225, 0.4), bench_mat))
+			var bench: MeshInstance3D = _make_box(Vector3(0.55, 0.45, 4.2), Vector3(side * 8.65, 0.225, 0.4), bench_mat)
+			_visual_container.add_child(bench)
 
 
-func _build_street_backdrop(_mode: String) -> void:
-	# Ultra-lightweight Manila Barangay street & horizon framing (zero physics, <180 tris total!)
+func _register_occluder(side: String, center: Vector3, meshes: Array, fade_dist: float) -> void:
+	_occluders.append({
+		"side": side,
+		"center": center,
+		"meshes": meshes,
+		"fade_dist": fade_dist,
+		"t": 0.0,
+	})
+
+
+func _build_skyline_panorama(entry: CourtModLoader.CourtModEntry, outer_rel: String, mid_rel: String) -> void:
+	# 2-Layer Curved Skyline Cutout Panorama ("Skyline Cards / Forced Perspective")
+	# Outer ring (R=46m): BGC / Makati high-rise skyscrapers + misty Sierra Madre mountains.
+	# Inner ring (R=31m): Mid-distant Manila barangay rooftops, billboards & trees for true parallax!
+	var outer_tex: Texture2D = CourtModLoader.load_mod_texture(entry, outer_rel)
+	if outer_tex != null:
+		var outer_mat := StandardMaterial3D.new()
+		outer_mat.albedo_texture = outer_tex
+		outer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		outer_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		outer_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		outer_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		outer_mat.render_priority = -2
+
+		var outer_cyl := CylinderMesh.new()
+		outer_cyl.top_radius = 46.0
+		outer_cyl.bottom_radius = 46.0
+		outer_cyl.height = 24.0
+		outer_cyl.radial_segments = 36
+		outer_cyl.cap_top = false
+		outer_cyl.cap_bottom = false
+
+		var outer_inst := MeshInstance3D.new()
+		outer_inst.name = "SkylineOuterCutout"
+		outer_inst.mesh = outer_cyl
+		outer_inst.material_override = outer_mat
+		outer_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		outer_inst.position = Vector3(0.0, 11.4, -2.0)
+		_visual_container.add_child(outer_inst)
+
+	var mid_tex: Texture2D = CourtModLoader.load_mod_texture(entry, mid_rel)
+	if mid_tex != null:
+		var mid_mat := StandardMaterial3D.new()
+		mid_mat.albedo_texture = mid_tex
+		mid_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mid_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mid_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mid_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		mid_mat.render_priority = -1
+
+		var mid_cyl := CylinderMesh.new()
+		mid_cyl.top_radius = 30.0
+		mid_cyl.bottom_radius = 30.0
+		mid_cyl.height = 11.0
+		mid_cyl.radial_segments = 36
+		mid_cyl.cap_top = false
+		mid_cyl.cap_bottom = false
+
+		var mid_inst := MeshInstance3D.new()
+		mid_inst.name = "SkylineMidCutout"
+		mid_inst.mesh = mid_cyl
+		mid_inst.material_override = mid_mat
+		mid_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mid_inst.position = Vector3(0.0, 5.1, -2.0)
+		_visual_container.add_child(mid_inst)
+
+
+func _build_street_backdrop(_mode: String, include_far_boxes: bool = true) -> void:
+	# Ultra-lightweight Manila Barangay street & horizon framing (zero physics!)
 	var road_mat := StandardMaterial3D.new()
-	road_mat.albedo_color = Color(0.36, 0.36, 0.37)
+	road_mat.albedo_color = Color(0.36, 0.37, 0.39)
 	road_mat.roughness = 0.95
-	_visual_container.add_child(_make_plane_slab(Vector2(88.0, 88.0), Vector3(0.0, -0.06, -4.0), road_mat))
+	_visual_container.add_child(_make_plane_slab(Vector2(104.0, 104.0), Vector3(0.0, -0.06, -2.0), road_mat))
 
 	# Raised concrete sidewalk curbs hugging the buildings
 	var curb_mat := StandardMaterial3D.new()
 	curb_mat.albedo_color = Color(0.58, 0.56, 0.52)
 	curb_mat.roughness = 0.92
-	_visual_container.add_child(_make_box(Vector3(34.0, 0.14, 4.2), Vector3(0.0, 0.01, -11.4), curb_mat))
-	_visual_container.add_child(_make_box(Vector3(4.2, 0.14, 24.0), Vector3(-12.2, 0.01, -0.5), curb_mat))
-	_visual_container.add_child(_make_box(Vector3(4.2, 0.14, 24.0), Vector3(12.2, 0.01, -0.5), curb_mat))
+	_visual_container.add_child(_make_box(Vector3(34.0, 0.14, 4.4), Vector3(0.0, 0.01, -11.6), curb_mat))
+	_visual_container.add_child(_make_box(Vector3(4.4, 0.14, 26.0), Vector3(-12.4, 0.01, -0.5), curb_mat))
+	_visual_container.add_child(_make_box(Vector3(4.4, 0.14, 26.0), Vector3(12.4, 0.01, -0.5), curb_mat))
 
-	# Distant low-poly Manila neighborhood roof silhouettes behind main storefronts (depth!)
-	var far_walls: Array[Color] = [
-		Color(0.76, 0.78, 0.74),
-		Color(0.84, 0.76, 0.64),
-		Color(0.68, 0.76, 0.80),
-		Color(0.80, 0.72, 0.68),
-	]
-	var far_roof_mat := StandardMaterial3D.new()
-	far_roof_mat.albedo_color = Color(0.46, 0.32, 0.26)
-	far_roof_mat.roughness = 0.75
+	# Fallback simple far blocks only when no custom skyline cutout panorama is provided
+	if include_far_boxes:
+		var far_walls: Array[Color] = [
+			Color(0.76, 0.78, 0.74),
+			Color(0.84, 0.76, 0.64),
+			Color(0.68, 0.76, 0.80),
+			Color(0.80, 0.72, 0.68),
+		]
+		var far_roof_mat := StandardMaterial3D.new()
+		far_roof_mat.albedo_color = Color(0.46, 0.32, 0.26)
+		far_roof_mat.roughness = 0.75
 
-	var far_houses: Array[Array] = [
-		[Vector3(-12.5, 3.1, -18.5), Vector3(6.8, 6.2, 5.0), 0],
-		[Vector3(-4.2, 3.8, -19.5), Vector3(7.4, 7.6, 5.2), 1],
-		[Vector3(4.6, 3.4, -19.0), Vector3(7.2, 6.8, 5.0), 2],
-		[Vector3(13.0, 2.9, -18.2), Vector3(6.5, 5.8, 4.8), 3],
-		[Vector3(-18.8, 3.2, -9.0), Vector3(5.2, 6.4, 7.5), 2],
-		[Vector3(-19.2, 2.8, 1.5), Vector3(5.0, 5.6, 8.0), 1],
-		[Vector3(18.8, 3.0, -7.5), Vector3(5.2, 6.0, 7.5), 0],
-		[Vector3(19.0, 2.7, 3.0), Vector3(5.0, 5.4, 7.5), 3],
-	]
-	for fh: Array in far_houses:
-		var fmat := StandardMaterial3D.new()
-		fmat.albedo_color = far_walls[int(fh[2]) % far_walls.size()]
-		fmat.roughness = 0.90
-		var pos: Vector3 = fh[0]
-		var sz: Vector3 = fh[1]
-		_visual_container.add_child(_make_box(sz, pos, fmat))
-		_visual_container.add_child(_make_box(Vector3(sz.x + 0.5, 0.25, sz.z + 0.5), Vector3(pos.x, sz.y + 0.12, pos.z), far_roof_mat))
+		var far_houses: Array[Array] = [
+			[Vector3(-12.5, 3.1, -18.5), Vector3(6.8, 6.2, 5.0), 0],
+			[Vector3(-4.2, 3.8, -19.5), Vector3(7.4, 7.6, 5.2), 1],
+			[Vector3(4.6, 3.4, -19.0), Vector3(7.2, 6.8, 5.0), 2],
+			[Vector3(13.0, 2.9, -18.2), Vector3(6.5, 5.8, 4.8), 3],
+		]
+		for fh: Array in far_houses:
+			var fmat := StandardMaterial3D.new()
+			fmat.albedo_color = far_walls[int(fh[2]) % far_walls.size()]
+			fmat.roughness = 0.90
+			var pos: Vector3 = fh[0]
+			var sz: Vector3 = fh[1]
+			_visual_container.add_child(_make_box(sz, pos, fmat))
+			_visual_container.add_child(_make_box(Vector3(sz.x + 0.5, 0.25, sz.z + 0.5), Vector3(pos.x, sz.y + 0.12, pos.z), far_roof_mat))
 
 	# Iconic Manila concrete utility poles + thin sagging power cables overhead!
 	var pole_mat := StandardMaterial3D.new()
@@ -545,6 +666,7 @@ func _build_street_backdrop(_mode: String) -> void:
 		Vector3(10.8, 0.0, 5.5),
 	]
 	for p: Vector3 in pole_positions:
+		var pole_meshes: Array[MeshInstance3D] = []
 		var cyl_inst := MeshInstance3D.new()
 		var cyl := CylinderMesh.new()
 		cyl.top_radius = 0.11
@@ -555,9 +677,17 @@ func _build_street_backdrop(_mode: String) -> void:
 		cyl_inst.material_override = pole_mat
 		cyl_inst.position = Vector3(p.x, 4.2, p.z)
 		_visual_container.add_child(cyl_inst)
-		# Cross-arm + small transformer drum
-		_visual_container.add_child(_make_box(Vector3(1.5, 0.10, 0.12), Vector3(p.x, 7.6, p.z), pole_mat))
-		_visual_container.add_child(_make_box(Vector3(1.2, 0.09, 0.10), Vector3(p.x, 6.9, p.z), pole_mat))
+		pole_meshes.append(cyl_inst)
+
+		var arm1: MeshInstance3D = _make_box(Vector3(1.5, 0.10, 0.12), Vector3(p.x, 7.6, p.z), pole_mat)
+		var arm2: MeshInstance3D = _make_box(Vector3(1.2, 0.09, 0.10), Vector3(p.x, 6.9, p.z), pole_mat)
+		_visual_container.add_child(arm1)
+		_visual_container.add_child(arm2)
+		pole_meshes.append(arm1)
+		pole_meshes.append(arm2)
+
+		var p_side: String = "right" if p.x > 7.5 else "left"
+		_register_occluder(p_side, Vector3(p.x, 4.0, p.z), pole_meshes, 7.0)
 
 	# Overhead power lines connecting the poles across back & sides
 	_add_wire_span(Vector3(-10.6, 7.55, -10.2), Vector3(10.6, 7.55, -10.2), wire_mat)
@@ -574,13 +704,14 @@ func _build_street_backdrop(_mode: String) -> void:
 	leaf_mat.roughness = 0.85
 
 	var tree_spots: Array[Vector3] = [
-		Vector3(-11.8, 0.0, -14.8),
-		Vector3(-2.6, 0.0, -15.6),
-		Vector3(9.8, 0.0, -15.0),
-		Vector3(-15.2, 0.0, -1.0),
-		Vector3(15.2, 0.0, -0.8),
+		Vector3(-13.6, 0.0, -14.8),
+		Vector3(-3.0, 0.0, -15.6),
+		Vector3(9.8, 0.0, -15.4),
+		Vector3(-15.8, 0.0, -0.8),
+		Vector3(15.8, 0.0, -0.8),
 	]
 	for tp: Vector3 in tree_spots:
+		var tree_meshes: Array[MeshInstance3D] = []
 		var trunk := MeshInstance3D.new()
 		var tc := CylinderMesh.new()
 		tc.top_radius = 0.16
@@ -591,6 +722,7 @@ func _build_street_backdrop(_mode: String) -> void:
 		trunk.material_override = trunk_mat
 		trunk.position = Vector3(tp.x, 2.7, tp.z)
 		_visual_container.add_child(trunk)
+		tree_meshes.append(trunk)
 
 		for offset: Vector3 in [Vector3(0.0, 5.8, 0.0), Vector3(-1.1, 5.2, 0.5), Vector3(1.0, 5.3, -0.4)]:
 			var puff := MeshInstance3D.new()
@@ -603,6 +735,10 @@ func _build_street_backdrop(_mode: String) -> void:
 			puff.material_override = leaf_mat
 			puff.position = tp + offset
 			_visual_container.add_child(puff)
+			tree_meshes.append(puff)
+
+		if tp.x > 11.0:
+			_register_occluder("right", tp + Vector3(0.0, 4.0, 0.0), tree_meshes, 7.5)
 
 
 func _add_wire_span(p0: Vector3, p1: Vector3, mat: Material) -> void:
@@ -624,7 +760,8 @@ func _spawn_background_building(entry: CourtModLoader.CourtModEntry, b_data: Dic
 	# Lightweight low-poly storefront building (~24 tris) with crisp PNG facade + 3D awning!
 	var root := Node3D.new()
 	root.name = str(b_data.get("name", "Building"))
-	root.position = _arr_to_vec3(b_data.get("position", [0.0, 0.0, -12.0]), Vector3(0.0, 0.0, -12.0))
+	var b_pos: Vector3 = _arr_to_vec3(b_data.get("position", [0.0, 0.0, -12.0]), Vector3(0.0, 0.0, -12.0))
+	root.position = b_pos
 	root.rotation_degrees = Vector3(0.0, float(b_data.get("rotation_y_deg", 0.0)), 0.0)
 	_visual_container.add_child(root)
 
@@ -729,6 +866,19 @@ func _spawn_background_building(entry: CourtModLoader.CourtModEntry, b_data: Dic
 			root.add_child(seg_cyl)
 		root.add_child(_make_box(Vector3(0.18, 0.07, 0.18), Vector3(bp_x, 1.34, bp_z), cap_mat))
 		root.add_child(_make_box(Vector3(0.18, 0.07, 0.18), Vector3(bp_x, 2.38, bp_z), cap_mat))
+
+	# Auto-register sideline & close buildings for smooth camera-proximity fade!
+	var b_meshes: Array[MeshInstance3D] = []
+	for ch: Node in root.get_children():
+		if ch is MeshInstance3D:
+			b_meshes.append(ch as MeshInstance3D)
+	if not b_meshes.is_empty():
+		var b_side: String = "back"
+		if b_pos.x > 9.0 and b_pos.z > -9.5:
+			b_side = "right"
+		elif b_pos.x < -9.0 and b_pos.z > -9.5:
+			b_side = "left"
+		_register_occluder(b_side, b_pos + Vector3(0.0, sz.y * 0.5, 0.0), b_meshes, 7.8)
 
 
 func _spawn_custom_prop(entry: CourtModLoader.CourtModEntry, prop_data: Dictionary) -> void:

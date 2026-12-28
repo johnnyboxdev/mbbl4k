@@ -85,6 +85,8 @@ static func get_default_manifest() -> Dictionary:
 		"custom_court_scale": [1.0, 1.0, 1.0],
 		"custom_court_offset": [0.0, 0.0, 0.0],
 		"street_backdrop": "",
+		"skyline_texture": "",
+		"skyline_mid_texture": "",
 		"buildings": [],
 		"props": [],
 	}

@@ -2,14 +2,16 @@
   "id": "manila_night_lights",
   "name": "Manila — Bario Pogi SK Court",
   "author": "MBBL4K (SK Council Project)",
-  "version": "2.1",
-  "description": "Authentic Pinoy Barangay Bario Pogi SK Covered Court surrounded by Barangay Hall, Nene's Store (Pink Pony Beer, Bobo Sim, Bawal Otang), Moning & Monding's Eatery (Cokeyn), Mang Thomas BarberShop, and Bario Pogi STL.",
+  "version": "2.2",
+  "description": "Open-perimeter Pinoy Barangay Bario Pogi SK Covered Court with auto-fading Broadcast Cam occluders, 10 Pinoy storefronts, and a 2-layer forced-perspective BGC / Makati CBD + Sierra Madre skyline cutout panorama.",
   "lighting_preset": "noon_sun",
   "hoop_style": "portable_metal_truss",
   "street_backdrop": "manila_barangay",
+  "skyline_texture": "textures/skyline_bgc_makati.png",
+  "skyline_mid_texture": "textures/skyline_manila_mid.png",
   "banner_text": "BARANGAY BARIO POGI  •  SK COVERED COURT",
   "show_roof": true,
-  "show_walls": true,
+  "show_walls": false,
   "show_benches": true,
   "show_banner": true,
   "show_court_lines": true,
@@ -18,7 +20,7 @@
     "floor": "#0c91d6",
     "key": "#128ace",
     "lines": "#f5f7f8",
-    "apron": "#9a958b",
+    "apron": "#8c8982",
     "walls": "#b67e43",
     "roof": "#d4d8dc",
     "steel": "#3d2a20",
@@ -33,6 +35,18 @@
     "apron": ""
   },
   "buildings": [
+    {
+      "name": "BarioPogiPisoNet",
+      "position": [-11.8, 0.0, -10.8],
+      "rotation_y_deg": 38.0,
+      "size": [4.6, 3.8, 3.0],
+      "wall_color": "#182034",
+      "roof_color": "#586270",
+      "facade_texture": "textures/bldg_pisonet.png",
+      "awning_color": "#1a3c7a",
+      "awning_depth": 0.75,
+      "awning_y": 3.05
+    },
     {
       "name": "BarangayBarioPogiHall",
       "position": [-6.4, 0.0, -12.0],
@@ -71,8 +85,20 @@
       "awning_y": 3.18
     },
     {
+      "name": "BotikaLabada",
+      "position": [11.8, 0.0, -10.8],
+      "rotation_y_deg": -38.0,
+      "size": [4.6, 3.8, 3.0],
+      "wall_color": "#e2efe8",
+      "roof_color": "#367c5c",
+      "facade_texture": "textures/bldg_botika_laundry.png",
+      "awning_color": "#1a7cb8",
+      "awning_depth": 0.75,
+      "awning_y": 3.05
+    },
+    {
       "name": "MangThomasBarberShop",
-      "position": [-12.5, 0.0, -4.2],
+      "position": [-12.5, 0.0, -4.4],
       "rotation_y_deg": 90.0,
       "size": [5.0, 3.8, 3.2],
       "wall_color": "#dfe4ec",
@@ -85,7 +111,7 @@
     },
     {
       "name": "BarioPogiSTL",
-      "position": [-12.3, 0.0, 1.4],
+      "position": [-12.3, 0.0, 0.9],
       "rotation_y_deg": 90.0,
       "size": [3.8, 3.6, 2.8],
       "wall_color": "#e2c648",
@@ -94,6 +120,18 @@
       "awning_color": "#8c949c",
       "awning_depth": 0.85,
       "awning_y": 3.52
+    },
+    {
+      "name": "AlingMaritesPanaderia",
+      "position": [-12.5, 0.0, 6.2],
+      "rotation_y_deg": 90.0,
+      "size": [4.8, 3.8, 3.0],
+      "wall_color": "#f0deb0",
+      "roof_color": "#b85a26",
+      "facade_texture": "textures/bldg_panaderia.png",
+      "awning_color": "#d4541c",
+      "awning_depth": 0.85,
+      "awning_y": 3.0
     },
     {
       "name": "ManilaHouse",
