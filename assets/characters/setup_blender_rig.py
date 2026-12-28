@@ -1,21 +1,25 @@
 """
-MBBL4K Player #14 — 1-Click Blender 4.x Animator Rig Setup
-==========================================================
+MBBL4K Player #14 — 1-Click Blender 4.x / 5.x Animator Rig Setup
+================================================================
 Run this script inside Blender (Scripting tab -> Open -> Run Script)
 or double-click `open_in_blender.bat` (Windows) / `open_in_blender.command` (macOS).
 
 What it does automatically:
-  1. Imports `mbbl4k_player14.glb` (34 exact Godot 4.8 SkeletonProfileHumanoid bones,
+  1. Keeps your normal Blender workspaces intact and clears only starter objects.
+  2. Imports `mbbl4k_player14.glb` (34 exact Godot 4.8 SkeletonProfileHumanoid bones,
      sculpted Pinoy #14 BARIO POGI mesh, packed textures, and Idle_Ready + Jumper_Sample clips).
-  2. Adds Animator-Friendly Non-Deform IK Controls (use_deform = False, so exporting
+  3. Cleans up glTF's dot/Icosphere bone shapes and connects deform bone tails cleanly
+     so you get real, easy-to-click octahedral skeleton bones (Hips -> Spine -> Chest -> ...).
+  4. Adds Animator-Friendly Non-Deform IK Controls (use_deform = False, so exporting
      with "Only Deform Bones" sends ONLY clean Godot 4.8 humanoid bones!):
-       - Root_CTRL      (master mover at feet)
-       - IK_Foot_L / R  (plant feet flat on court while squatting/pivoting!)
+       - Root_CTRL       (master mover at feet)
+       - IK_Foot_L / R   (plant feet flat on court while squatting/pivoting!)
        - Pole_Knee_L / R (aim knees cleanly without flipping!)
        - Custom property `IK_Foot_Enable` (0.0 = FK for glTF clips, 1.0 = Foot IK ON!)
-  3. Organizes bones into "Controls" and "Deform" Bone Collections (Blender 4.0+).
-  4. Adds a regulation 0.242m Reference Basketball (`Basketball_Ref`) constrained to RightHand.
-  5. Packs all textures and saves `mbbl4k_player14.blend` right next to the .glb!
+  5. Organizes bones into "Controls" and "Deform (Godot)" Bone Collections.
+  6. Adds a regulation 0.242m Reference Basketball (`Basketball_Ref`) constrained to RightHand.
+  7. Switches 3D Viewports to Material Preview (so the yellow #14 jersey & face show immediately!),
+     sets timeline frames 1..60, packs all textures, and saves `mbbl4k_player14.blend`!
 """
 
 import math
@@ -29,8 +33,18 @@ GLB_PATH = os.path.join(SCRIPT_DIR, "mbbl4k_player14.glb")
 BLEND_OUT = os.path.join(SCRIPT_DIR, "mbbl4k_player14.blend")
 
 
-def clear_scene():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
+def clear_default_objects():
+    """Remove starter Cube/Camera/Light without destroying Blender's UI workspaces!"""
+    if bpy.context.active_object and bpy.context.active_object.mode != "OBJECT":
+        try:
+            bpy.ops.object.mode_set(mode="OBJECT")
+        except Exception:
+            pass
+    for obj in list(bpy.data.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+    for col in list(bpy.data.collections):
+        if col != bpy.context.scene.collection and len(col.objects) == 0:
+            bpy.data.collections.remove(col)
 
 
 def create_widget_box(name, size_xyz):
@@ -47,8 +61,7 @@ def create_widget_box(name, size_xyz):
     ]
     mesh.from_pydata(verts, edges, [])
     mesh.update()
-    obj = bpy.data.objects.new(name, mesh)
-    return obj
+    return bpy.data.objects.new(name, mesh)
 
 
 def create_widget_diamond(name, radius=0.055):
@@ -85,9 +98,7 @@ def create_widget_ring(name, radius=0.35, segs=24):
 def compute_ik_pole_angle(upper_eb, lower_eb, pole_pos):
     """Compute exact IK pole_angle (radians) so the knee bends straight toward pole_pos."""
     base_dir = (lower_eb.tail - upper_eb.head).normalized()
-    knee_vec = (upper_eb.tail - upper_eb.head)
-    # Project knee offset & pole offset onto plane perpendicular to hip->ankle line
-    pole_vec = (pole_pos - upper_eb.head)
+    pole_vec = pole_pos - upper_eb.head
     pole_proj = pole_vec - base_dir * pole_vec.dot(base_dir)
     if pole_proj.length < 1e-5:
         return 0.0
@@ -109,7 +120,7 @@ def compute_ik_pole_angle(upper_eb, lower_eb, pole_pos):
 
 def add_reference_basketball(arm_obj):
     """Add regulation 0.242m basketball constrained to RightHand (toggleable via Child Of)."""
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=16, radius=0.121, location=(0.0, 0.0, 0.0))
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=16, radius=0.121, location=(-0.45, -0.35, 0.121))
     ball = bpy.context.active_object
     ball.name = "Basketball_Ref"
     bpy.ops.object.shade_smooth()
@@ -122,20 +133,15 @@ def add_reference_basketball(arm_obj):
         bsdf.inputs["Roughness"].default_value = 0.62
     ball.data.materials.append(mat)
 
-    # Constrain to RightHand bone so posing jumpers/dunks carries the ball automatically!
     con = ball.constraints.new(type="CHILD_OF")
     con.name = "Hold_RightHand"
     con.target = arm_obj
     con.subtarget = "RightHand"
-    # Position slightly in front of palm center (in RightHand bone space)
-    ball.location = Vector((-0.66, -0.02, 0.94))
-    con.influence = 0.0  # Start free on court beside player; set to 1.0 when posing ball-in-hand!
-    ball.location = Vector((-0.45, -0.35, 0.121))
+    con.influence = 0.0  # Sits on court beside player; set to 1.0 to carry ball in RightHand!
     return ball
 
 
 def add_studio_floor_and_lights():
-    # Subtle court reference floor circle at Z = 0
     bpy.ops.mesh.primitive_cylinder_add(vertices=48, radius=2.2, depth=0.01, location=(0.0, 0.0, -0.005))
     floor = bpy.context.active_object
     floor.name = "Court_Floor_Ref"
@@ -148,14 +154,12 @@ def add_studio_floor_and_lights():
         bsdf.inputs["Roughness"].default_value = 0.72
     floor.data.materials.append(mat)
 
-    # Sun key light
     bpy.ops.object.light_add(type="SUN", location=(3.0, -3.5, 5.0))
     sun = bpy.context.active_object
     sun.name = "Studio_Key_Sun"
     sun.data.energy = 2.8
     sun.rotation_euler = (math.radians(48), math.radians(15), math.radians(32))
 
-    # Front fill area light
     bpy.ops.object.light_add(type="AREA", location=(-2.5, -3.0, 2.2))
     fill = bpy.context.active_object
     fill.name = "Studio_Fill"
@@ -164,12 +168,30 @@ def add_studio_floor_and_lights():
     fill.rotation_euler = (math.radians(65), 0.0, math.radians(-38))
 
 
+def switch_all_viewports_to_material_preview():
+    """Ensure Material Preview is active across every 3D viewport (all workspaces) so #14 shows in color!"""
+    for screen in bpy.data.screens:
+        for area in screen.areas:
+            if area.type == "VIEW_3D":
+                for space in area.spaces:
+                    if space.type == "VIEW_3D":
+                        space.shading.type = "MATERIAL"
+
+
 def setup_rig():
     if not os.path.exists(GLB_PATH):
         raise FileNotFoundError(f"Could not find {GLB_PATH} next to setup_blender_rig.py!")
 
-    clear_scene()
+    clear_default_objects()
+    # Import with standard Blender bone orientation so bones connect cleanly
     bpy.ops.import_scene.gltf(filepath=GLB_PATH)
+
+    # Remove glTF importer's helper Icosphere collection (gives us real octahedral bones!)
+    for col in list(bpy.data.collections):
+        if col.name.startswith("glTF_not_exported"):
+            for obj in list(col.objects):
+                bpy.data.objects.remove(obj, do_unlink=True)
+            bpy.data.collections.remove(col)
 
     arm_obj = None
     for obj in bpy.context.scene.objects:
@@ -182,11 +204,13 @@ def setup_rig():
     arm_obj.name = "MBBL4K_Rig"
     arm_data = arm_obj.data
     arm_data.name = "MBBL4K_Humanoid_Skeleton"
-
-    # Keep all original 34 bones strictly as Deform bones
     deform_names = [b.name for b in arm_data.bones]
 
-    # Create hidden Widgets collection for custom bone shapes
+    # Clear glTF dot/Icosphere custom bone shapes on all 34 deform bones
+    for pb in arm_obj.pose.bones:
+        pb.custom_shape = None
+
+    # Create hidden Widgets collection for clean custom IK control shapes
     wgt_col = bpy.data.collections.new("Rig_Widgets")
     bpy.context.scene.collection.children.link(wgt_col)
     wgt_foot = create_widget_box("WGT_IK_Foot", (0.13, 0.27, 0.05))
@@ -197,19 +221,43 @@ def setup_rig():
     wgt_col.hide_viewport = True
     wgt_col.hide_render = True
 
-    # Enter Edit Mode to clean leaf tails & create non-deform IK Controls
+    # Enter Edit Mode to snap bone tails cleanly onto child heads (gives classic readable skeleton!)
+    # NOTE: Changing bone tails ONLY affects visual length in Blender; bone heads/rotations/animations stay 100% identical!
     bpy.context.view_layer.objects.active = arm_obj
     bpy.ops.object.mode_set(mode="EDIT")
     ebones = arm_data.edit_bones
 
-    # Give leaf bones clean visible lengths
+    tail_links = [
+        ("Hips", "Spine"), ("Spine", "Chest"), ("Chest", "UpperChest"), ("UpperChest", "Neck"), ("Neck", "Head"),
+        ("LeftShoulder", "LeftUpperArm"), ("LeftUpperArm", "LeftLowerArm"), ("LeftLowerArm", "LeftHand"),
+        ("LeftHand", "LeftMiddleProximal"), ("LeftThumbProximal", "LeftThumbDistal"),
+        ("LeftIndexProximal", "LeftIndexIntermediate"), ("LeftMiddleProximal", "LeftMiddleIntermediate"),
+        ("RightShoulder", "RightUpperArm"), ("RightUpperArm", "RightLowerArm"), ("RightLowerArm", "RightHand"),
+        ("RightHand", "RightMiddleProximal"), ("RightThumbProximal", "RightThumbDistal"),
+        ("RightIndexProximal", "RightIndexIntermediate"), ("RightMiddleProximal", "RightMiddleIntermediate"),
+        ("LeftUpperLeg", "LeftLowerLeg"), ("LeftLowerLeg", "LeftFoot"), ("LeftFoot", "LeftToes"),
+        ("RightUpperLeg", "RightLowerLeg"), ("RightLowerLeg", "RightFoot"), ("RightFoot", "RightToes"),
+    ]
+    for parent_name, child_name in tail_links:
+        if parent_name in ebones and child_name in ebones:
+            target_pos = ebones[child_name].head
+            if (target_pos - ebones[parent_name].head).length > 0.01:
+                ebones[parent_name].tail = target_pos.copy()
+
+    # Give leaf bones crisp visible tails
     if "Head" in ebones:
-        ebones["Head"].tail = ebones["Head"].head + Vector((0.0, 0.0, 0.25))
+        ebones["Head"].tail = ebones["Head"].head + Vector((0.0, 0.0, 0.24))
     for side in ("Left", "Right"):
         if f"{side}Toes" in ebones:
-            ebones[f"{side}Toes"].tail = ebones[f"{side}Toes"].head + Vector((0.0, -0.08, 0.0))
+            ebones[f"{side}Toes"].tail = ebones[f"{side}Toes"].head + Vector((0.0, -0.075, 0.0))
+        for leaf, scale in (("ThumbDistal", 0.03), ("IndexIntermediate", 0.035), ("MiddleIntermediate", 0.038)):
+            bname = f"{side}{leaf}"
+            if bname in ebones and ebones[bname].parent:
+                d = (ebones[bname].head - ebones[bname].parent.head)
+                if d.length > 1e-4:
+                    ebones[bname].tail = ebones[bname].head + d.normalized() * scale
 
-    # Create Root_CTRL (non-deform master mover at origin)
+    # Create non-deform Animator Controls (use_deform = False!)
     root_ctrl = ebones.new("Root_CTRL")
     root_ctrl.head = Vector((0.0, 0.0, 0.0))
     root_ctrl.tail = Vector((0.0, -0.25, 0.0))
@@ -225,7 +273,6 @@ def setup_rig():
         if not (upper and lower and foot):
             continue
 
-        # Foot IK Target sits directly at ankle head, pointing forward (-Y in Blender)
         ik_name = f"IK_Foot_{side[0]}"
         ik_eb = ebones.new(ik_name)
         ik_eb.head = foot.head.copy()
@@ -234,7 +281,6 @@ def setup_rig():
         ik_eb.use_deform = False
         control_names.append(ik_name)
 
-        # Knee Pole Target sits 0.55m straight in front of knee (-Y in Blender)
         pole_name = f"Pole_Knee_{side[0]}"
         pole_pos = Vector((lower.head.x, lower.head.y - 0.55, lower.head.z))
         pole_eb = ebones.new(pole_name)
@@ -248,14 +294,17 @@ def setup_rig():
 
     bpy.ops.object.mode_set(mode="POSE")
 
-    # Add master IK toggle custom property on the Armature object!
-    # 0.0 = Pure FK (plays imported Idle_Ready / Jumper_Sample clips untouched!)
-    # 1.0 = Foot IK ON (feet stay planted flat when you move Hips down!)
+    # Master IK toggle property (Blender 4.x & 5.x safe!)
     arm_obj["IK_Foot_Enable"] = 0.0
-    id_props = arm_obj.id_properties_ui("IK_Foot_Enable")
-    id_props.update(min=0.0, max=1.0, soft_min=0.0, soft_max=1.0, description="0 = FK (play glTF clips), 1 = Foot IK ON (plant feet on court)")
+    try:
+        id_props = arm_obj.id_properties_ui("IK_Foot_Enable")
+        id_props.update(
+            min=0.0, max=1.0, soft_min=0.0, soft_max=1.0,
+            description="0 = FK (plays Idle_Ready / Jumper_Sample), 1 = Foot IK ON (plant feet on court)",
+        )
+    except Exception:
+        pass
 
-    # Wire IK constraints + Drivers + Custom Shapes
     pbones = arm_obj.pose.bones
     for side in ("Left", "Right"):
         ik_name = f"IK_Foot_{side[0]}"
@@ -276,7 +325,6 @@ def setup_rig():
         ik_con.pole_angle = pole_angles.get(side, 0.0)
         ik_con.chain_count = 2
 
-        # Drive IK influence from arm_obj["IK_Foot_Enable"]
         drv = ik_con.driver_add("influence").driver
         drv.type = "AVERAGE"
         var = drv.variables.new()
@@ -284,7 +332,6 @@ def setup_rig():
         var.targets[0].id = arm_obj
         var.targets[0].data_path = '["IK_Foot_Enable"]'
 
-        # Keep foot aligned to IK_Foot control when IK is enabled
         rot_con = foot_pb.constraints.new(type="COPY_ROTATION")
         rot_con.name = "Foot_IK_Rot"
         rot_con.target = arm_obj
@@ -298,19 +345,18 @@ def setup_rig():
         var2.targets[0].id = arm_obj
         var2.targets[0].data_path = '["IK_Foot_Enable"]'
 
-        # Assign clean custom wireframe bone shapes & colors
         ik_pb.custom_shape = wgt_foot
         pole_pb.custom_shape = wgt_pole
         if hasattr(ik_pb, "color"):
-            ik_pb.color.palette = "THEME04"   # Cyan foot controls
-            pole_pb.color.palette = "THEME09" # Yellow knee poles
+            ik_pb.color.palette = "THEME04"
+            pole_pb.color.palette = "THEME09"
 
     if "Root_CTRL" in pbones:
         pbones["Root_CTRL"].custom_shape = wgt_root
         if hasattr(pbones["Root_CTRL"], "color"):
-            pbones["Root_CTRL"].color.palette = "THEME03"  # Green master root
+            pbones["Root_CTRL"].color.palette = "THEME03"
 
-    # Organize into Blender 4.0+ Bone Collections ("Controls" vs "Deform")
+    # Bone Collections (Blender 4.0+ / 5.x)
     if hasattr(arm_data, "collections"):
         ctrl_bcol = arm_data.collections.new("Controls")
         def_bcol = arm_data.collections.new("Deform (Godot)")
@@ -320,44 +366,38 @@ def setup_rig():
             elif b.name in deform_names:
                 def_bcol.assign(b)
 
-    # Make Armature super easy to see & select in Pose Mode
     arm_obj.show_in_front = True
     arm_data.display_type = "OCTAHEDRAL"
 
-    # Add Reference Basketball + Studio Floor & Lights
     bpy.ops.object.mode_set(mode="OBJECT")
     add_reference_basketball(arm_obj)
     add_studio_floor_and_lights()
 
-    # Select Idle_Ready as active action on timeline (2.0s @ 30fps = frames 1..61)
+    # Set clean 30fps loop range matching Idle_Ready (frames 0..60)
     bpy.context.scene.render.fps = 30
-    bpy.context.scene.frame_start = 1
-    bpy.context.scene.frame_end = 61
-    bpy.context.scene.frame_set(1)
+    bpy.context.scene.frame_start = 0
+    bpy.context.scene.frame_end = 60
+    bpy.context.scene.frame_set(0)
+
     if "Idle_Ready" in bpy.data.actions:
         if not arm_obj.animation_data:
             arm_obj.animation_data_create()
-        arm_obj.animation_data.action = bpy.data.actions["Idle_Ready"]
+        act = bpy.data.actions["Idle_Ready"]
+        arm_obj.animation_data.action = act
+        # Blender 4.4 / 5.x Action Slots compatibility
+        if hasattr(act, "slots") and len(act.slots) > 0 and hasattr(arm_obj.animation_data, "action_slot"):
+            arm_obj.animation_data.action_slot = act.slots[0]
 
-    # Switch viewport to Material Preview so #14 BARIO POGI jersey shows immediately!
-    for area in bpy.context.screen.areas:
-        if area.type == "VIEW_3D":
-            for space in area.spaces:
-                if space.type == "VIEW_3D":
-                    space.shading.type = "MATERIAL"
+    switch_all_viewports_to_material_preview()
 
-    # Leave user cleanly in Pose Mode on MBBL4K_Rig!
     bpy.ops.object.select_all(action="DESELECT")
     arm_obj.select_set(True)
     bpy.context.view_layer.objects.active = arm_obj
     bpy.ops.object.mode_set(mode="POSE")
 
-    # Pack all embedded textures & save mbbl4k_player14.blend!
     bpy.ops.file.pack_all()
     bpy.ops.wm.save_as_mainfile(filepath=BLEND_OUT)
     print(f"SUCCESS: Saved animator-ready Blender rig to {BLEND_OUT}")
-    print("Tip: Press SPACEBAR to preview Idle_Ready, or switch Action to Jumper_Sample!")
-    print("Tip: Set MBBL4K_Rig -> Item -> Properties -> IK_Foot_Enable = 1.0 to plant feet with Foot IK!")
 
 
 if __name__ == "__main__":
