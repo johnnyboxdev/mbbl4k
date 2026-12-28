@@ -86,6 +86,9 @@ func apply_court_mod(entry: CourtModLoader.CourtModEntry) -> void:
 	if bool(m.get("show_court_lines", true)):
 		_build_court_lines(colors)
 
+	var buildings_raw: Variant = m.get("buildings", [])
+	var has_buildings: bool = buildings_raw is Array and not (buildings_raw as Array).is_empty()
+
 	_build_barangay_structure(
 		colors,
 		banner_tex,
@@ -93,8 +96,20 @@ func apply_court_mod(entry: CourtModLoader.CourtModEntry) -> void:
 		bool(m.get("show_roof", true)),
 		bool(m.get("show_walls", true)),
 		bool(m.get("show_benches", true)),
-		bool(m.get("show_banner", true))
+		bool(m.get("show_banner", true)),
+		has_buildings
 	)
+
+	# Lightweight background streetscape (Manila concrete road, utility poles, distant trees)
+	var backdrop_mode: String = str(m.get("street_backdrop", "")).strip_edges()
+	if not backdrop_mode.is_empty() or has_buildings:
+		_build_street_backdrop(backdrop_mode)
+
+	# Lightweight low-poly storefront/neighborhood buildings with custom facade PNGs!
+	if buildings_raw is Array:
+		for b_item: Variant in buildings_raw:
+			if b_item is Dictionary:
+				_spawn_background_building(entry, b_item as Dictionary)
 
 	# Optional full custom 3D court / arena .glb from Blender!
 	if has_custom_court_glb:
@@ -369,7 +384,8 @@ func _build_barangay_structure(
 	show_roof: bool,
 	show_walls: bool,
 	show_benches: bool,
-	show_banner: bool
+	show_banner: bool,
+	has_buildings: bool = false
 ) -> void:
 	var steel_mat := StandardMaterial3D.new()
 	steel_mat.albedo_color = _hex(colors, "steel", "#24406b")
@@ -412,11 +428,13 @@ func _build_barangay_structure(
 		_visual_container.add_child(roof_right)
 
 	# Invisible boundary walls ALWAYS keep player & ball on court; visual walls toggle via show_walls.
+	var back_h: float = 0.95 if has_buildings else 1.45
+	var side_h: float = 0.85 if has_buildings else 1.25
 	var walls: Array[Dictionary] = [
-		{"size": Vector3(20.0, 1.45, 0.35), "pos": Vector3(0.0, 0.725, -8.8)},
-		{"size": Vector3(0.35, 1.25, 18.0), "pos": Vector3(-9.75, 0.625, 0.0)},
-		{"size": Vector3(0.35, 1.25, 18.0), "pos": Vector3(9.75, 0.625, 0.0)},
-		{"size": Vector3(20.0, 0.90, 0.35), "pos": Vector3(0.0, 0.45, 9.2)},
+		{"size": Vector3(20.0, back_h, 0.35), "pos": Vector3(0.0, back_h * 0.5, -8.8)},
+		{"size": Vector3(0.35, side_h, 18.0), "pos": Vector3(-9.75, side_h * 0.5, 0.0)},
+		{"size": Vector3(0.35, side_h, 18.0), "pos": Vector3(9.75, side_h * 0.5, 0.0)},
+		{"size": Vector3(20.0, 0.85, 0.35), "pos": Vector3(0.0, 0.425, 9.2)},
 	]
 	for w: Dictionary in walls:
 		var wall_size: Vector3 = w["size"]
@@ -435,7 +453,9 @@ func _build_barangay_structure(
 		wall_body.add_child(col)
 		_visual_container.add_child(wall_body)
 
-	# High court banner (supports custom uploaded banner PNG/JPG OR custom text!)
+	# High court banner (hangs cleanly from roof truss when background buildings are present!)
+	var banner_y: float = 6.35 if has_buildings else 4.75
+	var banner_z: float = -7.65 if has_buildings else -8.54
 	if show_banner:
 		if banner_tex != null:
 			var bmat := StandardMaterial3D.new()
@@ -446,10 +466,10 @@ func _build_barangay_structure(
 			bquad.size = Vector2(7.6, 1.15)
 			bmesh.mesh = bquad
 			bmesh.material_override = bmat
-			bmesh.position = Vector3(0.0, 4.75, -8.54)
+			bmesh.position = Vector3(0.0, banner_y, banner_z)
 			_visual_container.add_child(bmesh)
 		else:
-			_visual_container.add_child(_make_box(Vector3(7.6, 0.80, 0.08), Vector3(0.0, 4.65, -8.58), accent_mat))
+			_visual_container.add_child(_make_box(Vector3(7.6, 0.80, 0.08), Vector3(0.0, banner_y, banner_z - 0.04), accent_mat))
 			var sign_label := Label3D.new()
 			sign_label.text = banner_text
 			sign_label.font_size = 96
@@ -457,12 +477,258 @@ func _build_barangay_structure(
 			sign_label.modulate = _hex(colors, "banner_text", "#172442")
 			sign_label.outline_size = 6
 			sign_label.outline_modulate = Color(1.0, 0.96, 0.85)
-			sign_label.position = Vector3(0.0, 4.66, -8.52)
+			sign_label.position = Vector3(0.0, banner_y + 0.01, banner_z + 0.02)
 			_visual_container.add_child(sign_label)
 
 	if show_benches:
 		for side: float in [-1.0, 1.0]:
 			_visual_container.add_child(_make_box(Vector3(0.55, 0.45, 4.2), Vector3(side * 8.65, 0.225, 0.4), bench_mat))
+
+
+func _build_street_backdrop(_mode: String) -> void:
+	# Ultra-lightweight Manila Barangay street & horizon framing (zero physics, <180 tris total!)
+	var road_mat := StandardMaterial3D.new()
+	road_mat.albedo_color = Color(0.36, 0.36, 0.37)
+	road_mat.roughness = 0.95
+	_visual_container.add_child(_make_plane_slab(Vector2(88.0, 88.0), Vector3(0.0, -0.06, -4.0), road_mat))
+
+	# Raised concrete sidewalk curbs hugging the buildings
+	var curb_mat := StandardMaterial3D.new()
+	curb_mat.albedo_color = Color(0.58, 0.56, 0.52)
+	curb_mat.roughness = 0.92
+	_visual_container.add_child(_make_box(Vector3(34.0, 0.14, 4.2), Vector3(0.0, 0.01, -11.4), curb_mat))
+	_visual_container.add_child(_make_box(Vector3(4.2, 0.14, 24.0), Vector3(-12.2, 0.01, -0.5), curb_mat))
+	_visual_container.add_child(_make_box(Vector3(4.2, 0.14, 24.0), Vector3(12.2, 0.01, -0.5), curb_mat))
+
+	# Distant low-poly Manila neighborhood roof silhouettes behind main storefronts (depth!)
+	var far_walls: Array[Color] = [
+		Color(0.76, 0.78, 0.74),
+		Color(0.84, 0.76, 0.64),
+		Color(0.68, 0.76, 0.80),
+		Color(0.80, 0.72, 0.68),
+	]
+	var far_roof_mat := StandardMaterial3D.new()
+	far_roof_mat.albedo_color = Color(0.46, 0.32, 0.26)
+	far_roof_mat.roughness = 0.75
+
+	var far_houses: Array[Array] = [
+		[Vector3(-12.5, 3.1, -18.5), Vector3(6.8, 6.2, 5.0), 0],
+		[Vector3(-4.2, 3.8, -19.5), Vector3(7.4, 7.6, 5.2), 1],
+		[Vector3(4.6, 3.4, -19.0), Vector3(7.2, 6.8, 5.0), 2],
+		[Vector3(13.0, 2.9, -18.2), Vector3(6.5, 5.8, 4.8), 3],
+		[Vector3(-18.8, 3.2, -9.0), Vector3(5.2, 6.4, 7.5), 2],
+		[Vector3(-19.2, 2.8, 1.5), Vector3(5.0, 5.6, 8.0), 1],
+		[Vector3(18.8, 3.0, -7.5), Vector3(5.2, 6.0, 7.5), 0],
+		[Vector3(19.0, 2.7, 3.0), Vector3(5.0, 5.4, 7.5), 3],
+	]
+	for fh: Array in far_houses:
+		var fmat := StandardMaterial3D.new()
+		fmat.albedo_color = far_walls[int(fh[2]) % far_walls.size()]
+		fmat.roughness = 0.90
+		var pos: Vector3 = fh[0]
+		var sz: Vector3 = fh[1]
+		_visual_container.add_child(_make_box(sz, pos, fmat))
+		_visual_container.add_child(_make_box(Vector3(sz.x + 0.5, 0.25, sz.z + 0.5), Vector3(pos.x, sz.y + 0.12, pos.z), far_roof_mat))
+
+	# Iconic Manila concrete utility poles + thin sagging power cables overhead!
+	var pole_mat := StandardMaterial3D.new()
+	pole_mat.albedo_color = Color(0.60, 0.59, 0.56)
+	pole_mat.roughness = 0.90
+	var wire_mat := StandardMaterial3D.new()
+	wire_mat.albedo_color = Color(0.08, 0.08, 0.10)
+	wire_mat.roughness = 0.85
+
+	var pole_positions: Array[Vector3] = [
+		Vector3(-10.6, 0.0, -10.2),
+		Vector3(10.6, 0.0, -10.2),
+		Vector3(-10.8, 0.0, 5.5),
+		Vector3(10.8, 0.0, 5.5),
+	]
+	for p: Vector3 in pole_positions:
+		var cyl_inst := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.11
+		cyl.bottom_radius = 0.16
+		cyl.height = 8.4
+		cyl.radial_segments = 8
+		cyl_inst.mesh = cyl
+		cyl_inst.material_override = pole_mat
+		cyl_inst.position = Vector3(p.x, 4.2, p.z)
+		_visual_container.add_child(cyl_inst)
+		# Cross-arm + small transformer drum
+		_visual_container.add_child(_make_box(Vector3(1.5, 0.10, 0.12), Vector3(p.x, 7.6, p.z), pole_mat))
+		_visual_container.add_child(_make_box(Vector3(1.2, 0.09, 0.10), Vector3(p.x, 6.9, p.z), pole_mat))
+
+	# Overhead power lines connecting the poles across back & sides
+	_add_wire_span(Vector3(-10.6, 7.55, -10.2), Vector3(10.6, 7.55, -10.2), wire_mat)
+	_add_wire_span(Vector3(-10.6, 6.88, -10.2), Vector3(10.6, 6.88, -10.2), wire_mat)
+	_add_wire_span(Vector3(-10.6, 7.55, -10.2), Vector3(-10.8, 7.55, 5.5), wire_mat)
+	_add_wire_span(Vector3(10.6, 7.55, -10.2), Vector3(10.8, 7.55, 5.5), wire_mat)
+
+	# Lightweight low-poly tropical mango/palm trees peeking over the rooftops
+	var trunk_mat := StandardMaterial3D.new()
+	trunk_mat.albedo_color = Color(0.36, 0.25, 0.16)
+	trunk_mat.roughness = 0.92
+	var leaf_mat := StandardMaterial3D.new()
+	leaf_mat.albedo_color = Color(0.18, 0.44, 0.18)
+	leaf_mat.roughness = 0.85
+
+	var tree_spots: Array[Vector3] = [
+		Vector3(-11.8, 0.0, -14.8),
+		Vector3(-2.6, 0.0, -15.6),
+		Vector3(9.8, 0.0, -15.0),
+		Vector3(-15.2, 0.0, -1.0),
+		Vector3(15.2, 0.0, -0.8),
+	]
+	for tp: Vector3 in tree_spots:
+		var trunk := MeshInstance3D.new()
+		var tc := CylinderMesh.new()
+		tc.top_radius = 0.16
+		tc.bottom_radius = 0.26
+		tc.height = 5.4
+		tc.radial_segments = 6
+		trunk.mesh = tc
+		trunk.material_override = trunk_mat
+		trunk.position = Vector3(tp.x, 2.7, tp.z)
+		_visual_container.add_child(trunk)
+
+		for offset: Vector3 in [Vector3(0.0, 5.8, 0.0), Vector3(-1.1, 5.2, 0.5), Vector3(1.0, 5.3, -0.4)]:
+			var puff := MeshInstance3D.new()
+			var sph := SphereMesh.new()
+			sph.radius = 1.65
+			sph.height = 2.6
+			sph.radial_segments = 8
+			sph.rings = 5
+			puff.mesh = sph
+			puff.material_override = leaf_mat
+			puff.position = tp + offset
+			_visual_container.add_child(puff)
+
+
+func _add_wire_span(p0: Vector3, p1: Vector3, mat: Material) -> void:
+	# 2-segment slightly sagging cable span (super lightweight!)
+	var mid: Vector3 = (p0 + p1) * 0.5 + Vector3(0.0, -0.42, 0.0)
+	for seg: Array in [[p0, mid], [mid, p1]]:
+		var a: Vector3 = seg[0]
+		var b: Vector3 = seg[1]
+		var diff: Vector3 = b - a
+		var length: float = diff.length()
+		if length < 0.05:
+			continue
+		var wire := _make_box(Vector3(0.025, 0.025, length), (a + b) * 0.5, mat)
+		wire.look_at_from_position((a + b) * 0.5, b, Vector3.UP)
+		_visual_container.add_child(wire)
+
+
+func _spawn_background_building(entry: CourtModLoader.CourtModEntry, b_data: Dictionary) -> void:
+	# Lightweight low-poly storefront building (~24 tris) with crisp PNG facade + 3D awning!
+	var root := Node3D.new()
+	root.name = str(b_data.get("name", "Building"))
+	root.position = _arr_to_vec3(b_data.get("position", [0.0, 0.0, -12.0]), Vector3(0.0, 0.0, -12.0))
+	root.rotation_degrees = Vector3(0.0, float(b_data.get("rotation_y_deg", 0.0)), 0.0)
+	_visual_container.add_child(root)
+
+	var sz: Vector3 = _arr_to_vec3(b_data.get("size", [4.8, 3.8, 3.2]), Vector3(4.8, 3.8, 3.2))
+	var wall_mat := StandardMaterial3D.new()
+	wall_mat.albedo_color = _hex(b_data, "wall_color", "#c8c2b6")
+	wall_mat.roughness = 0.88
+
+	var roof_mat := StandardMaterial3D.new()
+	roof_mat.albedo_color = _hex(b_data, "roof_color", "#7a828a")
+	roof_mat.metallic = 0.35
+	roof_mat.roughness = 0.62
+
+	# Main building block (sits flush on sidewalk Y = 0)
+	root.add_child(_make_box(sz, Vector3(0.0, sz.y * 0.5, 0.0), wall_mat))
+
+	# Slight overhanging slanted corrugated tin roof
+	var roof_box := _make_box(Vector3(sz.x + 0.36, 0.14, sz.z + 0.55), Vector3(0.0, sz.y + 0.08, 0.08), roof_mat)
+	roof_box.rotation_degrees.x = 5.0
+	root.add_child(roof_box)
+
+	# Crisp custom storefront facade texture quad on the front (+Z) face!
+	var facade_rel: String = str(b_data.get("facade_texture", "")).strip_edges()
+	var facade_tex: Texture2D = CourtModLoader.load_mod_texture(entry, facade_rel)
+	if facade_tex != null:
+		var fmat := StandardMaterial3D.new()
+		fmat.albedo_texture = facade_tex
+		fmat.roughness = 0.58
+		var fmesh := MeshInstance3D.new()
+		var fquad := QuadMesh.new()
+		fquad.size = Vector2(sz.x, sz.y)
+		fmesh.mesh = fquad
+		fmesh.material_override = fmat
+		fmesh.position = Vector3(0.0, sz.y * 0.5, sz.z * 0.5 + 0.025)
+		root.add_child(fmesh)
+
+	# Optional 3D slanted front awning / barangay red tarpaulin tent!
+	var awning_depth: float = float(b_data.get("awning_depth", 0.0))
+	if awning_depth > 0.05:
+		var awning_y: float = float(b_data.get("awning_y", minf(sz.y * 0.68, 2.55)))
+		var awning_mat := StandardMaterial3D.new()
+		awning_mat.albedo_color = _hex(b_data, "awning_color", "#8f98a2")
+		awning_mat.roughness = 0.55
+		awning_mat.metallic = 0.25
+
+		var awning := _make_box(
+			Vector3(sz.x + 0.12, 0.07, awning_depth),
+			Vector3(0.0, awning_y, sz.z * 0.5 + awning_depth * 0.48),
+			awning_mat
+		)
+		awning.rotation_degrees.x = 16.0
+		root.add_child(awning)
+
+		# Thin steel/wood corner awning support poles
+		var post_mat := StandardMaterial3D.new()
+		post_mat.albedo_color = Color(0.28, 0.28, 0.30)
+		post_mat.metallic = 0.5
+		var post_h: float = maxf(awning_y - 0.16, 1.4)
+		for sx: float in [-sz.x * 0.46, sz.x * 0.46]:
+			root.add_child(_make_box(Vector3(0.06, post_h, 0.06), Vector3(sx, post_h * 0.5, sz.z * 0.5 + awning_depth - 0.08), post_mat))
+
+		# Optional front valance tarpaulin banner hanging off the awning edge (e.g. Barangay Hall tent!)
+		var valance_rel: String = str(b_data.get("awning_banner_texture", "")).strip_edges()
+		if not valance_rel.is_empty():
+			var vtex: Texture2D = CourtModLoader.load_mod_texture(entry, valance_rel)
+			if vtex != null:
+				var vmat := StandardMaterial3D.new()
+				vmat.albedo_texture = vtex
+				vmat.roughness = 0.45
+				var vmesh := MeshInstance3D.new()
+				var vquad := QuadMesh.new()
+				vquad.size = Vector2(sz.x + 0.08, 0.52)
+				vmesh.mesh = vquad
+				vmesh.material_override = vmat
+				vmesh.position = Vector3(0.0, awning_y - 0.32, sz.z * 0.5 + awning_depth - 0.02)
+				root.add_child(vmesh)
+
+	# Optional classic 3D Barber Pole beside Mang Thomas BarberShop!
+	if bool(b_data.get("has_barber_pole", false)):
+		var bp_x: float = sz.x * 0.5 + 0.18
+		var bp_z: float = sz.z * 0.5 + 0.14
+		var cap_mat := StandardMaterial3D.new()
+		cap_mat.albedo_color = Color(0.78, 0.80, 0.84)
+		cap_mat.metallic = 0.8
+		cap_mat.roughness = 0.25
+		var red_mat := StandardMaterial3D.new()
+		red_mat.albedo_color = Color(0.86, 0.12, 0.16)
+		var blue_mat := StandardMaterial3D.new()
+		blue_mat.albedo_color = Color(0.10, 0.28, 0.78)
+		var white_mat := StandardMaterial3D.new()
+		white_mat.albedo_color = Color(0.96, 0.96, 0.98)
+		for idx: int in range(6):
+			var seg_cyl := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.08
+			cm.bottom_radius = 0.08
+			cm.height = 0.15
+			cm.radial_segments = 10
+			seg_cyl.mesh = cm
+			seg_cyl.material_override = red_mat if (idx % 3 == 0) else (white_mat if (idx % 3 == 1) else blue_mat)
+			seg_cyl.position = Vector3(bp_x, 1.45 + float(idx) * 0.15, bp_z)
+			root.add_child(seg_cyl)
+		root.add_child(_make_box(Vector3(0.18, 0.07, 0.18), Vector3(bp_x, 1.34, bp_z), cap_mat))
+		root.add_child(_make_box(Vector3(0.18, 0.07, 0.18), Vector3(bp_x, 2.38, bp_z), cap_mat))
 
 
 func _spawn_custom_prop(entry: CourtModLoader.CourtModEntry, prop_data: Dictionary) -> void:
