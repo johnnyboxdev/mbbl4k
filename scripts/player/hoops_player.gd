@@ -25,7 +25,6 @@ const WALK_SPEED: float = 4.95
 const SPRINT_SPEED: float = 7.25
 const ACCEL: float = 28.0
 const DECEL: float = 24.0
-const GRAVITY: float = 9.81
 
 @export var dribble_package: DribblePackageData
 @export var jumpshot_packs: Array[JumpShotData] = []
@@ -38,6 +37,7 @@ var state: PlayerState = PlayerState.FREE_MOVE
 var has_ball: bool = true
 var active_jumpshot_idx: int = 0
 var dribble_hand: float = 1.0 ## +1.0 = Right hand, -1.0 = Left hand
+var _gravity: float = 9.8
 
 # Dribble & Crossover state
 var _dribble_phase: float = 0.0
@@ -68,6 +68,7 @@ var _left_leg: Node3D
 var _right_leg: Node3D
 var _right_hand_socket: Marker3D
 var _left_hand_socket: Marker3D
+var _foot_ring_mat: StandardMaterial3D
 
 var _sfx_player: AudioStreamPlayer
 var _sfx_green: AudioStreamWAV
@@ -75,6 +76,7 @@ var _sfx_dunk: AudioStreamWAV
 
 
 func _ready() -> void:
+	_gravity = float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
 	if dribble_package == null:
 		dribble_package = load("res://data/packs/street_dribble.tres") as DribblePackageData
 	if jumpshot_packs.is_empty():
@@ -290,7 +292,7 @@ func _release_jump_shot(js: JumpShotData) -> void:
 		js,
 		_shot_hold_time,
 		_shot_gather_speed,
-		GRAVITY
+		_gravity
 	)
 
 	has_ball = false
@@ -377,7 +379,7 @@ func _tick_drive_finish(delta: float, is_dunk: bool) -> void:
 			dunk_slammed.emit()
 		else:
 			var release_pos: Vector3 = global_position + Vector3(0.0, _jump_offset_y + 2.15, 0.0)
-			var layup_plan: ShotSolver.ShotPlan = ShotSolver.build_layup_plan(release_pos, court_ref.court_data, 0.85, GRAVITY)
+			var layup_plan: ShotSolver.ShotPlan = ShotSolver.build_layup_plan(release_pos, court_ref.court_data, 0.85, _gravity)
 			ball_ref.launch_shot(release_pos, layup_plan, court_ref.hoop)
 			shot_released.emit(layup_plan)
 
@@ -447,6 +449,12 @@ func _update_controlled_ball(delta: float) -> void:
 func _update_procedural_rig(delta: float) -> void:
 	if _visual_root == null:
 		return
+
+	if _foot_ring_mat != null and court_ref != null and court_ref.court_data != null:
+		var is_three: bool = court_ref.court_data.is_three_pointer(global_position)
+		var ring_col: Color = Color(1.0, 0.80, 0.16, 0.85) if is_three else Color(0.24, 0.84, 1.0, 0.65)
+		_foot_ring_mat.albedo_color = ring_col
+		_foot_ring_mat.emission = Color(ring_col.r, ring_col.g, ring_col.b)
 
 	_visual_root.position.y = _jump_offset_y
 	var horiz_speed: float = Vector2(velocity.x, velocity.z).length()
@@ -622,6 +630,28 @@ func _build_collider_and_procedural_rig() -> void:
 
 	_right_leg = _build_leg(Vector3(0.13, 0.96, 0.0), shorts_mat, skin_mat, shoe_mat)
 	_visual_root.add_child(_right_leg)
+
+	# 2K-style under-foot indicator ring (cyan inside 2PT, bright gold behind the 3PT arc!)
+	_foot_ring_mat = StandardMaterial3D.new()
+	_foot_ring_mat.albedo_color = Color(0.25, 0.85, 1.0, 0.72)
+	_foot_ring_mat.emission_enabled = true
+	_foot_ring_mat.emission = Color(0.25, 0.85, 1.0)
+	_foot_ring_mat.emission_energy_multiplier = 0.65
+	_foot_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_foot_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	var ring_mesh := TorusMesh.new()
+	ring_mesh.inner_radius = 0.42
+	ring_mesh.outer_radius = 0.49
+	ring_mesh.rings = 28
+	ring_mesh.ring_segments = 6
+	var ring_inst := MeshInstance3D.new()
+	ring_inst.name = "CourtRangeRing"
+	ring_inst.mesh = ring_mesh
+	ring_inst.material_override = _foot_ring_mat
+	ring_inst.position = Vector3(0.0, 0.022, 0.0)
+	ring_inst.scale = Vector3(1.0, 0.15, 1.0)
+	add_child(ring_inst)
 
 
 func _build_limb(pivot_pos: Vector3, box_size: Vector3, mat: Material, mesh_offset: Vector3) -> Node3D:

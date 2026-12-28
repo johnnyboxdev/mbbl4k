@@ -40,8 +40,10 @@ func _ready() -> void:
 	continuous_cd = true
 	contact_monitor = true
 	max_contacts_reported = 4
-	linear_damp = 0.06
-	angular_damp = 0.15
+	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+	angular_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+	linear_damp = 0.0
+	angular_damp = 0.08
 
 	var phys := PhysicsMaterial.new()
 	phys.bounce = 0.78
@@ -76,6 +78,7 @@ func set_controlled() -> void:
 	freeze = true
 	collision_layer = 0
 	collision_mask = 0
+	linear_damp = 0.0
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
 	_swish_passthrough_active = false
@@ -102,6 +105,9 @@ func launch_shot(start_pos: Vector3, plan: ShotSolver.ShotPlan, hoop: Basketball
 		hoop_ref.reset_shot_tracking()
 
 	state = BallState.SHOT_FLIGHT
+	# Zero air drag during ballistic flight so ShotSolver's exact parabola hits the rim cleanly!
+	linear_damp = 0.0
+	angular_damp = 0.05
 	freeze = false
 	global_position = start_pos
 	collision_layer = LAYER_BALL
@@ -116,13 +122,13 @@ func launch_shot(start_pos: Vector3, plan: ShotSolver.ShotPlan, hoop: Basketball
 
 	linear_velocity = plan.launch_velocity
 
-	# Apply realistic shooters' backspin perpendicular to flight direction.
+	# Apply true shooter's backspin (top of ball rotates backward toward the shooter).
 	var flat_dir: Vector3 = Vector3(plan.launch_velocity.x, 0.0, plan.launch_velocity.z)
 	if flat_dir.length() > 0.1:
 		var right_axis: Vector3 = flat_dir.normalized().cross(Vector3.UP).normalized()
-		angular_velocity = right_axis * plan.backspin_rad_sec
+		angular_velocity = -right_axis * plan.backspin_rad_sec
 	else:
-		angular_velocity = Vector3(plan.backspin_rad_sec, 0.0, 0.0)
+		angular_velocity = Vector3(-plan.backspin_rad_sec, 0.0, 0.0)
 
 
 func mark_scored() -> void:
@@ -151,6 +157,7 @@ func _resolve_shot(made: bool) -> void:
 		return
 	_shot_resolved_emitted = true
 	state = BallState.LOOSE_REBOUND
+	linear_damp = 0.20
 	collision_mask = LAYER_FLOOR | LAYER_RIM | LAYER_BACKBOARD
 	shot_resolved.emit(made, active_plan)
 

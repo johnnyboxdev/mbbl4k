@@ -285,8 +285,8 @@ func _build_barangay_covered_structure() -> void:
 		wall_body.add_child(col)
 		add_child(wall_body)
 
-	# Gold Barangay court banner along back wall ("MBBL4K — BARANGAY COURT")
-	add_child(_make_box(Vector3(7.4, 0.75, 0.08), Vector3(0.0, 2.15, -8.58), accent_mat))
+	# Gold Barangay court banner mounted high above the backboard (unobstructed!)
+	add_child(_make_box(Vector3(7.4, 0.78, 0.08), Vector3(0.0, 4.65, -8.58), accent_mat))
 	var sign_label := Label3D.new()
 	sign_label.text = "MBBL4K  •  BARANGAY COURT"
 	sign_label.font_size = 96
@@ -294,7 +294,7 @@ func _build_barangay_covered_structure() -> void:
 	sign_label.modulate = Color(0.09, 0.14, 0.26)
 	sign_label.outline_size = 6
 	sign_label.outline_modulate = Color(1.0, 0.96, 0.85)
-	sign_label.position = Vector3(0.0, 2.16, -8.52)
+	sign_label.position = Vector3(0.0, 4.66, -8.52)
 	add_child(sign_label)
 
 	# Wooden team benches along left & right sidelines
