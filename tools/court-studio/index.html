@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MBBL4K Court Studio — Custom Court Mod Creator</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- Top Studio Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">MBBL4K</span>
+      <span class="brand-title">Court Studio</span>
+      <span class="brand-sub">Custom Court Mod Creator for Godot 4.8</span>
+    </div>
+
+    <div class="topbar-actions">
+      <select id="template-select" class="preset-select" title="Load a starting court template">
+        <option value="">Load Template…</option>
+        <option value="barangay_4k">Barangay 4K Classic (Golden Hour)</option>
+        <option value="manila_night">Manila Night Streetball</option>
+        <option value="pba_arena">Indoor Hardwood Arena</option>
+        <option value="blank_glb">Blank Canvas (Custom 3D GLB Court)</option>
+      </select>
+
+      <button id="btn-import-folder" class="btn" title="Import an existing court mod folder or court_manifest.json">
+        Import Mod
+      </button>
+      <input id="input-import-folder" class="hidden-input" type="file" webkitdirectory directory multiple />
+      <input id="input-import-json" class="hidden-input" type="file" accept=".json" />
+
+      <button id="btn-install-folder" class="btn btn-cyan" title="Write court_manifest.json + textures + GLBs straight into E:\Games\MBBL4K\mods\courts\">
+        Install to mods/courts/
+      </button>
+
+      <button id="btn-export-zip" class="btn btn-primary" title="Export a ready-to-drop .zip mod pack for MBBL4K">
+        Export .ZIP Mod Pack
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="workspace">
+    <!-- Left Editor Panel -->
+    <aside class="sidebar">
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="setup">Setup</button>
+        <button class="tab-btn" data-tab="colors">Colors</button>
+        <button class="tab-btn" data-tab="textures">Textures</button>
+        <button class="tab-btn" data-tab="assets3d">3D Assets</button>
+      </nav>
+
+      <div class="sidebar-scroll">
+        <!-- TAB 1: Setup & Lighting -->
+        <section id="tab-setup" class="tab-pane active">
+          <div class="section-card">
+            <div class="section-title">Court Identity</div>
+            <div class="field-row">
+              <div class="field">
+                <label for="f-id">Court ID (folder / zip slug)</label>
+                <input id="f-id" type="text" placeholder="my_barangay_court" />
+              </div>
+              <div class="field">
+                <label for="f-version">Version</label>
+                <input id="f-version" type="text" placeholder="1.0" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="f-name">Display Name (shown in F1 Switcher)</label>
+              <input id="f-name" type="text" placeholder="My Custom Barangay Court" />
+            </div>
+            <div class="field">
+              <label for="f-author">Author / Modder Name</label>
+              <input id="f-author" type="text" placeholder="Your Name" />
+            </div>
+            <div class="field">
+              <label for="f-desc">Description</label>
+              <textarea id="f-desc" placeholder="Describe the vibe, lighting, or neighborhood..."></textarea>
+            </div>
+          </div>
+
+          <div class="section-card">
+            <div class="section-title">Atmosphere & Banner</div>
+            <div class="field">
+              <label for="f-lighting">Lighting Preset</label>
+              <select id="f-lighting">
+                <option value="golden_hour">Golden Hour (Warm Pinoy Afternoon)</option>
+                <option value="noon_sun">Noon Sun (Bright High-Noon Outdoor)</option>
+                <option value="night_streetball">Night Streetball (Floodlights + Midnight Sky)</option>
+                <option value="indoor_arena">Indoor Arena (Bright Gym Spotlights)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="f-banner-text">Top Banner Text (if no banner texture)</label>
+              <input id="f-banner-text" type="text" placeholder="MBBL4K  •  BARANGAY COURT" />
+            </div>
+          </div>
+
+          <div class="section-card">
+            <div class="section-title">Procedural Architecture</div>
+            <div class="toggle-grid">
+              <label class="toggle-item">
+                <span>Covered Roof &amp; Steel Trusses</span>
+                <input id="t-roof" type="checkbox" checked />
+              </label>
+              <label class="toggle-item">
+                <span>Perimeter Concrete Walls</span>
+                <input id="t-walls" type="checkbox" checked />
+              </label>
+              <label class="toggle-item">
+                <span>Sideline Wooden Benches</span>
+                <input id="t-benches" type="checkbox" checked />
+              </label>
+              <label class="toggle-item">
+                <span>Top Barangay Banner</span>
+                <input id="t-banner" type="checkbox" checked />
+              </label>
+              <label class="toggle-item">
+                <span>Procedural Court Lines (3PT / Key)</span>
+                <input id="t-lines" type="checkbox" checked />
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: Colors -->
+        <section id="tab-colors" class="tab-pane">
+          <div class="section-card">
+            <div class="section-title">
+              <span>Court &amp; Architecture Palette</span>
+              <button id="btn-reset-colors" class="btn btn-sm">Reset</button>
+            </div>
+            <div class="color-grid" id="color-grid"></div>
+          </div>
+          <div class="hint-box">
+            Colors act as base paint on the procedural court — and when you upload a custom texture on the <strong>Textures</strong> tab, the surface uses your texture directly at full brightness.
+          </div>
+        </section>
+
+        <!-- TAB 3: Textures -->
+        <section id="tab-textures" class="tab-pane">
+          <div class="hint-box">
+            Drag &amp; drop or pick <strong>PNG, JPG, or WEBP</strong> images. All uploaded textures are automatically packed into <code>textures/</code> when you install or export your mod.
+          </div>
+          <div id="texture-slots"></div>
+        </section>
+
+        <!-- TAB 4: 3D Assets (.GLB / .GLTF) -->
+        <section id="tab-assets3d" class="tab-pane">
+          <div class="section-card">
+            <div class="section-title">Full Custom 3D Court (.GLB)</div>
+            <div class="hint-box">
+              Replace the procedural court with your own Blender export! Keep floor at <code>Y = 0</code>, 1 unit = 1m, and align your hoop area to rim center <code>(0, 3.05, -5.425)</code>. Regulation floor physics &amp; hoop stay locked automatically.
+            </div>
+            <div class="tex-slot" id="custom-court-dropzone">
+              <div class="tex-slot-header">
+                <span class="tex-slot-title">Custom Court Model (.glb / .gltf)</span>
+                <button id="btn-clear-court-glb" class="btn btn-sm btn-danger">Clear</button>
+              </div>
+              <div id="court-glb-filename" class="file-name empty">No custom court GLB uploaded</div>
+              <div class="slot-btn-row">
+                <button id="btn-pick-court-glb" class="btn btn-sm btn-cyan">Upload .GLB Court</button>
+                <button id="btn-hide-procedural" class="btn btn-sm" title="Turn off procedural roof, walls, benches & banner">Hide Procedural Env</button>
+              </div>
+              <input id="input-court-glb" class="hidden-input" type="file" accept=".glb,.gltf" />
+            </div>
+
+            <div class="field">
+              <label>Custom Court Scale (X / Y / Z)</label>
+              <div class="field-row-3">
+                <input id="cc-sx" type="number" step="0.05" value="1" />
+                <input id="cc-sy" type="number" step="0.05" value="1" />
+                <input id="cc-sz" type="number" step="0.05" value="1" />
+              </div>
+            </div>
+            <div class="field">
+              <label>Custom Court Offset (X / Y / Z meters)</label>
+              <div class="field-row-3">
+                <input id="cc-ox" type="number" step="0.1" value="0" />
+                <input id="cc-oy" type="number" step="0.1" value="0" />
+                <input id="cc-oz" type="number" step="0.1" value="0" />
+              </div>
+            </div>
+          </div>
+
+          <div class="section-card">
+            <div class="section-title">
+              <span>Custom 3D Props (.GLB)</span>
+              <button id="btn-add-prop-glb" class="btn btn-sm btn-cyan">+ Add .GLB Prop</button>
+              <input id="input-prop-glb" class="hidden-input" type="file" accept=".glb,.gltf" multiple />
+            </div>
+            <div id="prop-list" class="prop-list"></div>
+            <div id="prop-inspector" class="prop-inspector" style="display:none;">
+              <div class="section-title">
+                <span>Selected Prop Transform</span>
+                <div style="display:flex;gap:5px;">
+                  <button id="btn-dup-prop" class="btn btn-sm">Duplicate</button>
+                  <button id="btn-del-prop" class="btn btn-sm btn-danger">Delete</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>Prop Name</label>
+                <input id="prop-name" type="text" />
+              </div>
+              <div class="field">
+                <label>Position (X / Y / Z meters)</label>
+                <div class="field-row-3">
+                  <div><span class="axis-label">X (L/R)</span><input id="prop-px" type="number" step="0.25" /></div>
+                  <div><span class="axis-label">Y (Up)</span><input id="prop-py" type="number" step="0.1" /></div>
+                  <div><span class="axis-label">Z (Depth)</span><input id="prop-pz" type="number" step="0.25" /></div>
+                </div>
+              </div>
+              <div class="field">
+                <label>Rotation (Degrees X / Y / Z)</label>
+                <div class="field-row-3">
+                  <div><span class="axis-label">Pitch X</span><input id="prop-rx" type="number" step="5" /></div>
+                  <div><span class="axis-label">Yaw Y</span><input id="prop-ry" type="number" step="5" /></div>
+                  <div><span class="axis-label">Roll Z</span><input id="prop-rz" type="number" step="5" /></div>
+                </div>
+              </div>
+              <div class="field">
+                <label>Scale (X / Y / Z)</label>
+                <div class="field-row-3">
+                  <div><span class="axis-label">Scale X</span><input id="prop-sx" type="number" step="0.1" /></div>
+                  <div><span class="axis-label">Scale Y</span><input id="prop-sy" type="number" step="0.1" /></div>
+                  <div><span class="axis-label">Scale Z</span><input id="prop-sz" type="number" step="0.1" /></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </aside>
+
+    <!-- Right 3D Viewport + Manifest Preview -->
+    <section class="viewport-column">
+      <div class="viewport-toolbar">
+        <div class="cam-group">
+          <button class="cam-btn active" data-cam="2k">2K Cam</button>
+          <button class="cam-btn" data-cam="broadcast">Broadcast</button>
+          <button class="cam-btn" data-cam="top">Top-Down</button>
+          <button class="cam-btn" data-cam="hoop">Hoop Close-Up</button>
+          <button class="cam-btn" id="btn-toggle-grid">Grid</button>
+        </div>
+
+        <div class="spec-pill">
+          Half-Court <strong>15m × 14m</strong> · Rim <strong>(0, 3.05, -5.425)</strong> · Drag to Orbit · Scroll to Zoom
+        </div>
+      </div>
+
+      <div id="viewport-canvas-wrap">
+        <div id="offline-banner" class="offline-banner">
+          <h3>3D Preview Unavailable Offline</h3>
+          <p>
+            Three.js couldn't load from CDN (no internet connection or opened directly via <code>file://</code>).
+            Run <code>launch_court_studio.bat</code> with internet for live 3D preview — all texture uploads, GLB asset packing, direct folder install, and <code>.zip</code> export still work 100%!
+          </p>
+        </div>
+      </div>
+
+      <div id="manifest-drawer" class="manifest-drawer">
+        <div id="drawer-header" class="drawer-header">
+          <span><strong>court_manifest.json</strong> — Live Preview (click to expand)</span>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span id="asset-count-badge">0 uploaded assets</span>
+            <button id="btn-copy-json" class="btn btn-sm">Copy JSON</button>
+          </div>
+        </div>
+        <div class="drawer-body">
+          <pre id="manifest-pre" class="manifest-pre"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -64,6 +64,24 @@ func notify_backboard_contact(speed: float) -> void:
 	backboard_hit.emit(speed)
 
 
+func set_backboard_logo_texture(tex: Texture2D) -> void:
+	if _backboard_body == null:
+		return
+	var decal_node: Node = _backboard_body.get_node_or_null("BackboardModLogo")
+	if not (decal_node is MeshInstance3D):
+		return
+	var decal_mesh: MeshInstance3D = decal_node as MeshInstance3D
+	if tex == null:
+		decal_mesh.visible = false
+		return
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = tex
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.roughness = 0.25
+	decal_mesh.material_override = mat
+	decal_mesh.visible = true
+
+
 func _build_structure() -> void:
 	# Main Barangay steel support stanchion behind baseline.
 	var pole_mat := StandardMaterial3D.new()
@@ -157,6 +175,16 @@ func _build_structure() -> void:
 	glass_mesh.mesh = gbox
 	glass_mesh.material_override = glass_mat
 	_backboard_body.add_child(glass_mesh)
+
+	# Optional modder backboard decal overlay plane (hidden until a custom backboard texture is loaded)
+	var decal_plane := MeshInstance3D.new()
+	decal_plane.name = "BackboardModLogo"
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.70, 0.95)
+	decal_plane.mesh = quad
+	decal_plane.position = Vector3(0.0, 0.0, 0.025)
+	decal_plane.visible = false
+	_backboard_body.add_child(decal_plane)
 
 	# Crisp white outer border + inner shooter's square
 	var trim_mat := StandardMaterial3D.new()

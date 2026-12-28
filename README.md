@@ -23,14 +23,27 @@
 | **Pro-Stick Hold (Driving Near Rim)** | **RS ↑ / ↖ / ↗** (Straight / Left / Right Layup; + `RT` = Dunk!) | Hold `I` (+ `J`/`L`) |
 | **Swap Jumpshot Pack / Cam / Reset Ball** | **D-Pad ←/→** / **D-Pad ↑** / **D-Pad ↓** | `Tab` / `V` / `R` |
 | **Toggle Fullscreen** | — | `F11` / `Alt + Enter` |
+| **Custom Court Switcher (Mod Loader)** | — | `F1` |
+
+## Custom Court Modding & MBBL4K Court Studio
+Modders can build and hot-swap custom courts with **custom textures (`.png`/`.jpg`/`.webp`)** and **custom Blender 3D assets (`.glb`/`.gltf`)** — without opening the Godot Editor!
+
+1. **Launch MBBL4K Court Studio:** Double-click `tools/court-studio/launch_court_studio.bat` (or `launch_court_studio.sh` on macOS/Linux).
+2. **Design & Preview in Live 3D:** Customize lighting presets (`Golden Hour`, `Noon Sun`, `Night Streetball`, `Indoor Arena`), paint colors, banner text, custom floor/key/banner/backboard/apron textures, full custom `.glb` courts, and positioned 3D `.glb` props.
+3. **1-Click Install or `.ZIP` Export:** Click **Install to `mods/courts/`** (Chrome/Edge) or **Export `.ZIP` Mod Pack** and drop `<court_id>.zip` into `mods/courts/`.
+4. **Hot-Swap In-Game:** Press **`F1`** in MBBL4K → click **Rescan Mods** → click any custom court (try the included **Manila Night Streetball** sample mod!).
+
+See [tools/court-studio/README.md](tools/court-studio/README.md) for Blender `.glb` export specs and folder structure.
 
 ## Project Structure
+- `mods/courts/` — Drop unpacked custom court folders (`<id>/court_manifest.json`) or `.zip` / `.mbblcourt` packs here
+- `tools/court-studio/` — Standalone **MBBL4K Court Studio** modding app (live 3D preview + texture/GLB uploader + `.zip`/folder installer)
 - `data/resources/` & `data/packs/` — Modular `.tres` packs (`JumpShotData`, `DribblePackageData`, `CourtData`)
 - `scripts/core/` — Ballistic shot solver, procedural SFX synth, shootaround stats
-- `scripts/court/` — Pinoy Barangay covered half-court & Jolt Physics hoop + rim sensors
-- `scripts/player/` — Player movement, dribbling, crossover, jump shot, layup/dunk, dynamic camera
+- `scripts/court/` — Runtime `CourtModLoader`, mod-driven `BarangayCourt` & Jolt Physics `BasketballHoop`
+- `scripts/player/` — 18-joint articulated character rig, Pro-Stick dribble/shot controller, dynamic camera
 - `scripts/ball/` — Hybrid animation-driven dribble + deterministic shot arc + Jolt Physics rebounds
-- `scripts/ui/` — Dynamic screen-space Shot Meter, Taglish hype callouts, shootaround HUD
+- `scripts/ui/` — Dynamic screen-space Shot Meter, Pinoy hype callouts, `F1` Custom Court Switcher HUD
 - `shaders/` — Net swish ripple shader
 
 See [CONTROLS.md](CONTROLS.md) for the complete Offense, Pro-Stick, Defense, and planned Phase 2–5 input mapping reference, and [DESIGN_BRIEF.md](DESIGN_BRIEF.md) for the full architecture and roadmap.

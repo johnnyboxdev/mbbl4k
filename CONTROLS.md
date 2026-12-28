@@ -116,6 +116,7 @@ Right Stick uses a fast **Flick-vs-Hold** detector (`< 0.135s` = Flick; `≥ 0.1
 | **Toggle Camera (`2K CAM` / `BROADCAST`)** | `D-Pad ↑` or `Back` | `D-Pad ↑` or `Select` | `V` | `toggle_camera` | ✅ Active |
 | **Quick Reset Ball to Hand** *(Phase 1)* | `D-Pad ↓` | `D-Pad ↓` | `R` | `reset_ball` | ✅ Active |
 | **Toggle Fullscreen** | — | — | `F11` / `Alt + Enter` | *(Handled in `main.gd`)* | ✅ Active |
+| **Custom Court Switcher / Mod Loader** | — | — | `F1` | *(Handled in `main.gd`)* | ✅ Active |
 | **Pause Menu** | `Start` / `Menu` | `Options` | `Esc` | *(Phase 2)* | ⬜ Planned (Phase 2) |
 | **Hub Interact / "Got Next" Walk-Up** | `A` | `Cross` | `Spacebar` / `E` | `pass_ball` | ⬜ Planned (Phase 5) |
 

@@ -9,6 +9,7 @@ extends Node3D
 @onready var hud: ShootaroundHUD = $ShootaroundHUD
 
 var stats: ShootaroundStats = ShootaroundStats.new()
+var available_courts: Array[CourtModLoader.CourtModEntry] = []
 var _sfx_swish: AudioStreamWAV
 var _sfx_player: AudioStreamPlayer
 
@@ -35,6 +36,12 @@ func _ready() -> void:
 	if court.hoop != null:
 		court.hoop.shot_made.connect(_on_hoop_shot_made)
 
+	# Connect live Custom Court Mod Switcher (F1)
+	hud.court_selected.connect(_on_court_selected)
+	hud.rescan_courts_requested.connect(_refresh_court_mods)
+	court.court_mod_applied.connect(_on_court_mod_applied)
+	_refresh_court_mods()
+
 	hud.update_stats(stats)
 
 
@@ -45,6 +52,25 @@ func _unhandled_input(event: InputEvent) -> void:
 		var is_alt_enter: bool = key_ev.alt_pressed and (key_ev.physical_keycode == KEY_ENTER or key_ev.physical_keycode == KEY_KP_ENTER)
 		if is_f11 or is_alt_enter:
 			_toggle_fullscreen()
+		elif key_ev.physical_keycode == KEY_F1:
+			_refresh_court_mods()
+			hud.toggle_court_switcher()
+
+
+func _refresh_court_mods() -> void:
+	available_courts = CourtModLoader.discover_courts()
+	var active_id: String = court.active_mod.id if court.active_mod != null else CourtModLoader.BUILTIN_ID
+	hud.populate_court_list(available_courts, active_id)
+
+
+func _on_court_selected(entry: CourtModLoader.CourtModEntry) -> void:
+	court.apply_court_mod(entry)
+	_refresh_court_mods()
+
+
+func _on_court_mod_applied(entry: CourtModLoader.CourtModEntry) -> void:
+	hud.update_active_court_name(entry.name)
+	hud.show_move_feedback("LOADED: %s" % entry.name)
 
 
 func _toggle_fullscreen() -> void:

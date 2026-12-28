@@ -1,0 +1,36 @@
+{
+  "id": "manila_night_lights",
+  "name": "Manila Night Streetball",
+  "author": "MBBL4K Sample Mod",
+  "version": "1.0",
+  "description": "Open-air Manila night court under warm street floodlights with dark asphalt and gold/crimson paint.",
+  "lighting_preset": "night_streetball",
+  "banner_text": "MANILA NIGHTS  •  DAYO COURT",
+  "show_roof": false,
+  "show_walls": true,
+  "show_benches": true,
+  "show_banner": true,
+  "show_court_lines": true,
+  "colors": {
+    "floor": "#1d222b",
+    "key": "#8f1d24",
+    "lines": "#f7c948",
+    "apron": "#13161c",
+    "walls": "#2a2f3a",
+    "roof": "#1c2536",
+    "steel": "#28344a",
+    "banner_bg": "#111622",
+    "banner_text": "#f7c948"
+  },
+  "textures": {
+    "floor": "",
+    "key": "",
+    "banner": "",
+    "backboard": "",
+    "apron": ""
+  },
+  "custom_court_glb": "",
+  "custom_court_scale": [1.0, 1.0, 1.0],
+  "custom_court_offset": [0.0, 0.0, 0.0],
+  "props": []
+}
