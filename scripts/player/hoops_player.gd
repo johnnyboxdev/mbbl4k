@@ -112,18 +112,9 @@ var _drive_start_pos: Vector3 = Vector3.ZERO
 var _drive_target_pos: Vector3 = Vector3.ZERO
 var _drive_ball_released: bool = false
 var _drive_finish_hand: int = 0 ## -1 = Left hand, 0 = Two-hand/Straight, +1 = Right hand
-var _walk_cycle: float = 0.0
 
-# Procedural articulated rig nodes (swap VisualRoot with Blender .glb later!)
-var _visual_root: Node3D
-var _body_pivot: Node3D
-var _head_node: Node3D
-var _left_arm: Node3D
-var _right_arm: Node3D
-var _left_leg: Node3D
-var _right_leg: Node3D
-var _right_hand_socket: Marker3D
-var _left_hand_socket: Marker3D
+# Modular 18-joint athletic rig (swap _rig with Blender .glb Skeleton3D in Phase 3!)
+var _rig: HoopsCharacterRig
 var _foot_ring_mat: StandardMaterial3D
 
 var _sfx_player: AudioStreamPlayer
@@ -676,8 +667,8 @@ func _tick_jump_shot_gather(delta: float, rs_vec: Vector2) -> void:
 
 
 func _release_jump_shot(js: JumpShotData) -> void:
-	var release_world: Vector3 = global_position + Vector3(0.0, _jump_offset_y, 0.0)
-	release_world += global_transform.basis * js.ball_release_offset
+	var release_world: Vector3 = ball_ref.global_position if ball_ref != null else _rig.get_shooting_hand_world_pos()
+	release_world.y = maxf(release_world.y, global_position.y + _jump_offset_y + 1.85)
 
 	var plan: ShotSolver.ShotPlan = ShotSolver.evaluate_jump_shot(
 		release_world,
@@ -794,8 +785,8 @@ func _tick_drive_finish(delta: float, is_dunk: bool) -> void:
 			elif _drive_finish_hand > 0:
 				layup_label = "RIGHT-HAND LAYUP"
 
-			var side_shift: Vector3 = global_transform.basis.x * (float(_drive_finish_hand) * 0.24)
-			var release_pos: Vector3 = global_position + Vector3(0.0, _jump_offset_y + 2.18, 0.0) + side_shift
+			var release_pos: Vector3 = ball_ref.global_position if ball_ref != null else (global_position + Vector3(0.0, _jump_offset_y + 2.18, 0.0))
+			release_pos.y = maxf(release_pos.y, global_position.y + _jump_offset_y + 1.95)
 			var layup_plan: ShotSolver.ShotPlan = ShotSolver.build_layup_plan(
 				release_pos,
 				court_ref.court_data,
@@ -831,20 +822,20 @@ func _update_controlled_ball(delta: float) -> void:
 
 	var base_pos: Vector3 = global_position + Vector3(0.0, _jump_offset_y, 0.0)
 	var b: Basis = global_transform.basis
+	var active_hand_world: Vector3 = _rig.get_right_hand_world_pos() if dribble_hand > 0.0 else _rig.get_left_hand_world_pos()
 
 	match state:
 		PlayerState.FREE_MOVE:
 			if _is_triple_threat:
-				var tt_offset := Vector3(dribble_hand * 0.22, 1.12, -0.34)
-				ball_ref.set_controlled_transform(base_pos + b * tt_offset)
+				ball_ref.set_controlled_transform(_rig.get_two_hand_ball_world_pos())
 			else:
 				var bounce_wave: float = absf(cos(_dribble_phase * PI))
 				var height_curve: float = pow(bounce_wave, 0.62)
-				var max_h: float = dribble_package.hand_height * (0.78 if (_is_protecting_ball or _is_posting_up) else 1.0)
-				var ball_y: float = lerpf(Basketball.BALL_RADIUS, max_h, height_curve)
-				var fwd_z: float = -dribble_package.hand_forward_offset * (0.85 if _is_protecting_ball else 1.0)
-				var local_offset := Vector3(dribble_hand * dribble_package.hand_side_offset, ball_y, fwd_z)
-				ball_ref.set_controlled_transform(base_pos + b * local_offset, Vector3(-delta * 6.0, 0.0, 0.0))
+				# Bounce smoothly between court floor right under the hand and the real bending palm!
+				var floor_spot := Vector3(active_hand_world.x, Basketball.BALL_RADIUS, active_hand_world.z)
+				var palm_spot: Vector3 = active_hand_world + Vector3(0.0, -Basketball.BALL_RADIUS * 0.72, 0.0)
+				palm_spot.y = maxf(palm_spot.y, Basketball.BALL_RADIUS + 0.15)
+				ball_ref.set_controlled_transform(floor_spot.lerp(palm_spot, height_curve), Vector3(-delta * 6.0, 0.0, 0.0))
 
 		PlayerState.CROSSOVER:
 			var t: float = clampf(_move_timer / maxf(_move_duration, 0.1), 0.0, 1.0)
@@ -853,23 +844,18 @@ func _update_controlled_ball(delta: float) -> void:
 				dribble_hand * dribble_package.hand_side_offset,
 				t
 			)
-			var y_pos: float = lerpf(Basketball.BALL_RADIUS, dribble_package.hand_height * 0.84, absf(t * 2.0 - 1.0))
+			var y_pos: float = lerpf(Basketball.BALL_RADIUS, dribble_package.hand_height * 0.80, absf(t * 2.0 - 1.0))
 			var local_offset := Vector3(x_pos, y_pos, -dribble_package.hand_forward_offset - 0.10)
 			ball_ref.set_controlled_transform(base_pos + b * local_offset, Vector3(0.0, 0.0, delta * 14.0 * dribble_hand))
 
 		PlayerState.HESITATION:
-			var t: float = clampf(_move_timer / maxf(_move_duration, 0.1), 0.0, 1.0)
-			# High-pocket hang dribble hesitation on the same hand!
-			var hang_y: float = lerpf(Basketball.BALL_RADIUS + 0.12, dribble_package.hand_height * 1.14, sin(t * PI))
-			var local_offset := Vector3(dribble_hand * (dribble_package.hand_side_offset + 0.06), hang_y, -dribble_package.hand_forward_offset)
-			ball_ref.set_controlled_transform(base_pos + b * local_offset, Vector3(-delta * 4.0, 0.0, 0.0))
+			ball_ref.set_controlled_transform(active_hand_world + Vector3(0.0, -Basketball.BALL_RADIUS * 0.55, 0.0), Vector3(-delta * 3.5, 0.0, 0.0))
 
 		PlayerState.IN_AND_OUT:
 			var t: float = clampf(_move_timer / maxf(_move_duration, 0.1), 0.0, 1.0)
-			# Whip ball sharply inward toward center then snap back outside on the SAME hand!
 			var inward: float = sin(t * PI) * 0.30
 			var x_pos: float = dribble_hand * (dribble_package.hand_side_offset - inward)
-			var y_pos: float = lerpf(Basketball.BALL_RADIUS, dribble_package.hand_height * 0.90, absf(t * 2.0 - 1.0))
+			var y_pos: float = lerpf(Basketball.BALL_RADIUS, dribble_package.hand_height * 0.88, absf(t * 2.0 - 1.0))
 			var local_offset := Vector3(x_pos, y_pos, -dribble_package.hand_forward_offset - 0.08)
 			ball_ref.set_controlled_transform(base_pos + b * local_offset, Vector3(-delta * 9.0, 0.0, 0.0))
 
@@ -880,48 +866,38 @@ func _update_controlled_ball(delta: float) -> void:
 				dribble_hand * dribble_package.hand_side_offset,
 				t
 			)
-			var z_pos: float = lerpf(-dribble_package.hand_forward_offset, 0.36, sin(t * PI))
-			var y_pos: float = lerpf(Basketball.BALL_RADIUS + 0.04, dribble_package.hand_height * 0.78, absf(t * 2.0 - 1.0))
+			var z_pos: float = lerpf(-dribble_package.hand_forward_offset, 0.34, sin(t * PI))
+			var y_pos: float = lerpf(Basketball.BALL_RADIUS + 0.04, dribble_package.hand_height * 0.74, absf(t * 2.0 - 1.0))
 			var local_offset := Vector3(x_pos, y_pos, z_pos)
 			ball_ref.set_controlled_transform(base_pos + b * local_offset, Vector3(0.0, delta * 12.0 * dribble_hand, 0.0))
 
 		PlayerState.STEPBACK_DRIBBLE:
 			var t: float = clampf(_move_timer / maxf(_move_duration, 0.1), 0.0, 1.0)
-			var y_pos: float = lerpf(Basketball.BALL_RADIUS, dribble_package.hand_height * 0.96, absf(t * 2.0 - 1.0))
-			var local_offset := Vector3(dribble_hand * dribble_package.hand_side_offset, y_pos, -dribble_package.hand_forward_offset)
-			ball_ref.set_controlled_transform(base_pos + b * local_offset, Vector3(delta * 10.0, 0.0, 0.0))
+			var floor_spot := Vector3(active_hand_world.x, Basketball.BALL_RADIUS, active_hand_world.z)
+			var palm_spot: Vector3 = active_hand_world + Vector3(0.0, -Basketball.BALL_RADIUS * 0.65, 0.0)
+			ball_ref.set_controlled_transform(floor_spot.lerp(palm_spot, absf(t * 2.0 - 1.0)), Vector3(delta * 10.0, 0.0, 0.0))
 
-		PlayerState.JAB_STEP:
-			var t: float = clampf(_move_timer / JAB_STEP_DURATION, 0.0, 1.0)
-			var jab: float = sin(t * PI)
-			var local_offset := Vector3(_jab_side * (0.22 + jab * 0.26), 1.06, -0.34 - jab * 0.14)
-			ball_ref.set_controlled_transform(base_pos + b * local_offset)
-
-		PlayerState.PUMP_FAKE:
-			var t: float = clampf(_pump_fake_timer / PUMP_FAKE_DURATION, 0.0, 1.0)
-			var fake_lift: float = sin(t * PI)
-			var pocket := Vector3(0.08 * dribble_hand, 1.18, -0.34)
-			var fake_peak := Vector3(0.10, 1.92, -0.32)
-			var local_pos: Vector3 = pocket.lerp(fake_peak, fake_lift)
-			ball_ref.set_controlled_transform(base_pos + b * local_pos)
+		PlayerState.JAB_STEP, PlayerState.PUMP_FAKE:
+			ball_ref.set_controlled_transform(_rig.get_two_hand_ball_world_pos())
 
 		PlayerState.JUMP_SHOT_GATHER:
 			var js: JumpShotData = get_active_jumpshot()
 			var lift_t: float = clampf(_shot_hold_time / maxf(js.peak_release_time, 0.2), 0.0, 1.0)
-			var pocket := Vector3(0.08, 1.22, -0.34)
-			var local_pos: Vector3 = pocket.lerp(js.ball_release_offset, ease(lift_t, 0.55))
-			ball_ref.set_controlled_transform(base_pos + b * local_pos)
+			var two_hand: Vector3 = _rig.get_two_hand_ball_world_pos()
+			var shoot_palm: Vector3 = _rig.get_shooting_hand_world_pos()
+			ball_ref.set_controlled_transform(two_hand.lerp(shoot_palm, ease(lift_t, 0.7)))
 
 		PlayerState.LAYUP_DRIVE, PlayerState.DUNK_DRIVE:
-			var t: float = clampf(_drive_elapsed / _drive_duration, 0.0, 1.0)
-			var lift: float = lerpf(1.30, 2.42, clampf(t * 1.85, 0.0, 1.0))
-			var x_hand: float = 0.0 if _drive_finish_hand == 0 else (float(_drive_finish_hand) * 0.24)
-			var local_pos := Vector3(x_hand, lift, -0.34)
-			ball_ref.set_controlled_transform(base_pos + b * local_pos)
+			if _drive_finish_hand < 0:
+				ball_ref.set_controlled_transform(_rig.get_left_hand_world_pos() + Vector3(0.0, 0.06, 0.0))
+			elif _drive_finish_hand > 0:
+				ball_ref.set_controlled_transform(_rig.get_right_hand_world_pos() + Vector3(0.0, 0.06, 0.0))
+			else:
+				ball_ref.set_controlled_transform(_rig.get_two_hand_ball_world_pos() + Vector3(0.0, 0.06, 0.0))
 
 
 func _update_procedural_rig(delta: float) -> void:
-	if _visual_root == null:
+	if _rig == null:
 		return
 
 	if _foot_ring_mat != null and court_ref != null and court_ref.court_data != null:
@@ -932,131 +908,28 @@ func _update_procedural_rig(delta: float) -> void:
 		_foot_ring_mat.albedo_color = ring_col
 		_foot_ring_mat.emission = Color(ring_col.r, ring_col.g, ring_col.b)
 
-	_visual_root.position.y = _jump_offset_y
-	var horiz_speed: float = Vector2(velocity.x, velocity.z).length()
-
-	if horiz_speed > 0.25 and state == PlayerState.FREE_MOVE:
-		_walk_cycle += delta * (horiz_speed * 2.15)
-	else:
-		_walk_cycle = lerp(_walk_cycle, 0.0, minf(delta * 8.0, 1.0))
-
-	var stride: float = sin(_walk_cycle) * clampf(horiz_speed / SPRINT_SPEED, 0.0, 1.0) * 0.58
-
-	var target_l_leg: float = stride
-	var target_r_leg: float = -stride
-	var target_l_arm: float = -stride * 0.65
-	var target_r_arm: float = stride * 0.65
-	var body_pitch: float = -clampf(horiz_speed / SPRINT_SPEED, 0.0, 1.0) * 0.14
-	var body_roll: float = 0.0
-	var body_yaw: float = 0.0
-
-	if state == PlayerState.FREE_MOVE and has_ball:
-		if _is_posting_up:
-			body_pitch = -0.32
-			target_l_arm = -0.85
-			target_r_arm = -0.85
-		elif _is_triple_threat:
-			body_pitch = -0.14
-			target_l_arm = -0.78
-			target_r_arm = -0.78
-		else:
-			if _is_protecting_ball:
-				body_pitch = -0.26
-			var pump: float = -0.55 - absf(cos(_dribble_phase * PI)) * 0.35
-			if dribble_hand > 0.0:
-				target_r_arm = pump
-			else:
-				target_l_arm = pump
-	elif state == PlayerState.CROSSOVER:
-		body_pitch = -0.28
-		body_roll = -dribble_hand * 0.24
-		target_l_arm = -0.90
-		target_r_arm = -0.90
-	elif state == PlayerState.HESITATION:
-		body_pitch = -0.06
-		body_roll = -dribble_hand * 0.12
-		target_l_arm = -0.70
-		target_r_arm = -0.70
-	elif state == PlayerState.IN_AND_OUT:
-		body_pitch = -0.24
-		body_roll = -dribble_hand * 0.20
-		target_l_arm = -0.82
-		target_r_arm = -0.82
-	elif state == PlayerState.BEHIND_THE_BACK:
-		var t: float = clampf(_move_timer / maxf(_move_duration, 0.1), 0.0, 1.0)
-		body_pitch = -0.24
-		body_roll = -dribble_hand * 0.20
-		body_yaw = sin(t * PI) * dribble_hand * 0.52
-		target_l_arm = 0.45 if dribble_hand > 0.0 else -0.65
-		target_r_arm = 0.45 if dribble_hand < 0.0 else -0.65
-	elif state == PlayerState.STEPBACK_DRIBBLE:
-		body_pitch = 0.12
-		target_l_arm = -0.75
-		target_r_arm = -0.75
-	elif state == PlayerState.JAB_STEP:
-		var t: float = clampf(_move_timer / JAB_STEP_DURATION, 0.0, 1.0)
-		var jab: float = sin(t * PI)
-		body_pitch = -0.22 * jab
-		body_roll = -_jab_side * 0.24 * jab
-		if _jab_side > 0.0:
-			target_r_leg = -0.55 * jab
-		else:
-			target_l_leg = -0.55 * jab
-		target_l_arm = -0.90
-		target_r_arm = -0.90
-	elif state == PlayerState.PUMP_FAKE:
-		var t: float = clampf(_pump_fake_timer / PUMP_FAKE_DURATION, 0.0, 1.0)
-		var lift: float = sin(t * PI)
-		body_pitch = lerpf(-0.14, 0.08, lift)
-		target_r_arm = lerpf(-0.75, -2.15, lift)
-		target_l_arm = lerpf(-0.75, -2.05, lift)
-		target_l_leg = -0.18 * lift
-		target_r_leg = -0.18 * lift
-	elif state == PlayerState.JUMP_SHOT_GATHER:
-		var js: JumpShotData = get_active_jumpshot()
-		var lift: float = clampf(_shot_hold_time / maxf(js.peak_release_time, 0.2), 0.0, 1.0)
-		target_r_arm = lerpf(-0.9, -2.65, lift)
-		target_l_arm = lerpf(-0.85, -2.35, lift)
-		body_pitch = lerpf(-0.18, 0.24 if _active_shot_kind == ShotSolver.ShotKind.STEPBACK else 0.08, lift)
-		body_roll = -_fade_lean_side * 0.28 * lift
-		target_l_leg = -0.25 * (1.0 - lift)
-		target_r_leg = -0.25 * (1.0 - lift)
-	elif state == PlayerState.JUMP_SHOT_FOLLOWTHROUGH:
-		target_r_arm = -2.45
-		target_l_arm = -1.85
-		body_pitch = 0.18 if _active_shot_kind == ShotSolver.ShotKind.STEPBACK else 0.06
-		body_roll = -_fade_lean_side * 0.24
-	elif state == PlayerState.DUNK_DRIVE:
-		body_pitch = -0.22
-		if _drive_finish_hand < 0:
-			target_l_arm = -2.95
-			target_r_arm = -0.55
-		elif _drive_finish_hand > 0:
-			target_r_arm = -2.95
-			target_l_arm = -0.55
-		else:
-			target_r_arm = -2.85
-			target_l_arm = -2.85
-	elif state == PlayerState.LAYUP_DRIVE:
-		body_pitch = -0.14
-		if _drive_finish_hand < 0:
-			target_l_arm = -2.65
-			target_r_arm = -0.55
-		elif _drive_finish_hand > 0:
-			target_r_arm = -2.65
-			target_l_arm = -0.55
-		else:
-			target_r_arm = -2.55
-			target_l_arm = -1.95
-
-	var k: float = minf(delta * 16.0, 1.0)
-	_left_leg.rotation.x = lerp(_left_leg.rotation.x, target_l_leg, k)
-	_right_leg.rotation.x = lerp(_right_leg.rotation.x, target_r_leg, k)
-	_left_arm.rotation.x = lerp(_left_arm.rotation.x, target_l_arm, k)
-	_right_arm.rotation.x = lerp(_right_arm.rotation.x, target_r_arm, k)
-	_body_pivot.rotation.x = lerp(_body_pivot.rotation.x, body_pitch, k)
-	_body_pivot.rotation.y = lerp(_body_pivot.rotation.y, body_yaw, k)
-	_body_pivot.rotation.z = lerp(_body_pivot.rotation.z, body_roll, k)
+	var js: JumpShotData = get_active_jumpshot()
+	var move_denom: float = JAB_STEP_DURATION if state == PlayerState.JAB_STEP else maxf(_move_duration, 0.1)
+	var anim_state: Dictionary = {
+		"state": state,
+		"has_ball": has_ball,
+		"horiz_speed": Vector2(velocity.x, velocity.z).length(),
+		"dribble_hand": dribble_hand,
+		"dribble_phase": _dribble_phase,
+		"is_triple_threat": _is_triple_threat,
+		"is_posting_up": _is_posting_up,
+		"is_protecting": _is_protecting_ball,
+		"move_t": clampf(_move_timer / move_denom, 0.0, 1.0),
+		"jab_side": _jab_side,
+		"pump_t": clampf(_pump_fake_timer / PUMP_FAKE_DURATION, 0.0, 1.0),
+		"shot_lift_t": clampf(_shot_hold_time / maxf(js.peak_release_time, 0.2), 0.0, 1.0),
+		"shot_kind": _active_shot_kind,
+		"fade_lean": _fade_lean_side,
+		"drive_t": clampf(_drive_elapsed / maxf(_drive_duration, 0.1), 0.0, 1.0),
+		"finish_hand": _drive_finish_hand,
+		"jump_y": _jump_offset_y,
+	}
+	_rig.update_pose(delta, anim_state)
 
 
 func _get_right_stick_vec() -> Vector2:
@@ -1114,82 +987,14 @@ func _build_collider_and_procedural_rig() -> void:
 	var col := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = 0.34
-	cap.height = 1.90
+	cap.height = 1.92
 	col.shape = cap
-	col.position = Vector3(0.0, 0.95, 0.0)
+	col.position = Vector3(0.0, 0.96, 0.0)
 	add_child(col)
 
-	_visual_root = Node3D.new()
-	_visual_root.name = "VisualRoot"
-	add_child(_visual_root)
-
-	_body_pivot = Node3D.new()
-	_body_pivot.position = Vector3(0.0, 0.96, 0.0)
-	_visual_root.add_child(_body_pivot)
-
-	var skin_mat := StandardMaterial3D.new()
-	skin_mat.albedo_color = Color(0.73, 0.51, 0.36)
-	skin_mat.roughness = 0.62
-
-	var jersey_mat := StandardMaterial3D.new()
-	jersey_mat.albedo_color = Color(0.09, 0.25, 0.62)
-	jersey_mat.roughness = 0.55
-
-	var trim_gold_mat := StandardMaterial3D.new()
-	trim_gold_mat.albedo_color = Color(0.95, 0.74, 0.16)
-	trim_gold_mat.roughness = 0.42
-
-	var shorts_mat := StandardMaterial3D.new()
-	shorts_mat.albedo_color = Color(0.78, 0.14, 0.16)
-	shorts_mat.roughness = 0.62
-
-	var shoe_mat := StandardMaterial3D.new()
-	shoe_mat.albedo_color = Color(0.96, 0.96, 0.96)
-	shoe_mat.roughness = 0.42
-
-	var hair_mat := StandardMaterial3D.new()
-	hair_mat.albedo_color = Color(0.09, 0.08, 0.08)
-	hair_mat.roughness = 0.85
-
-	_add_mesh(_body_pivot, _box_mesh(Vector3(0.44, 0.56, 0.26)), Vector3(0.0, 0.28, 0.0), jersey_mat)
-	_add_mesh(_body_pivot, _box_mesh(Vector3(0.45, 0.06, 0.27)), Vector3(0.0, 0.04, 0.0), trim_gold_mat)
-
-	_head_node = Node3D.new()
-	_head_node.position = Vector3(0.0, 0.72, 0.0)
-	_body_pivot.add_child(_head_node)
-	var head_sphere := SphereMesh.new()
-	head_sphere.radius = 0.14
-	head_sphere.height = 0.30
-	_add_mesh(_head_node, head_sphere, Vector3.ZERO, skin_mat)
-	var band := CylinderMesh.new()
-	band.top_radius = 0.145
-	band.bottom_radius = 0.145
-	band.height = 0.045
-	_add_mesh(_head_node, band, Vector3(0.0, 0.055, 0.0), trim_gold_mat)
-	var hair := SphereMesh.new()
-	hair.radius = 0.138
-	hair.height = 0.16
-	_add_mesh(_head_node, hair, Vector3(0.0, 0.095, 0.015), hair_mat)
-
-	_left_arm = _build_limb(Vector3(-0.29, 0.50, 0.0), Vector3(0.11, 0.62, 0.11), skin_mat, Vector3(0.0, -0.31, 0.0))
-	_body_pivot.add_child(_left_arm)
-	_left_hand_socket = Marker3D.new()
-	_left_hand_socket.name = "LeftHandSocket"
-	_left_hand_socket.position = Vector3(0.0, -0.62, 0.0)
-	_left_arm.add_child(_left_hand_socket)
-
-	_right_arm = _build_limb(Vector3(0.29, 0.50, 0.0), Vector3(0.11, 0.62, 0.11), skin_mat, Vector3(0.0, -0.31, 0.0))
-	_body_pivot.add_child(_right_arm)
-	_right_hand_socket = Marker3D.new()
-	_right_hand_socket.name = "RightHandSocket"
-	_right_hand_socket.position = Vector3(0.0, -0.62, 0.0)
-	_right_arm.add_child(_right_hand_socket)
-
-	_left_leg = _build_leg(Vector3(-0.13, 0.96, 0.0), shorts_mat, skin_mat, shoe_mat)
-	_visual_root.add_child(_left_leg)
-
-	_right_leg = _build_leg(Vector3(0.13, 0.96, 0.0), shorts_mat, skin_mat, shoe_mat)
-	_visual_root.add_child(_right_leg)
+	_rig = HoopsCharacterRig.new()
+	_rig.name = "CharacterRig"
+	add_child(_rig)
 
 	_foot_ring_mat = StandardMaterial3D.new()
 	_foot_ring_mat.albedo_color = Color(0.25, 0.85, 1.0, 0.72)
@@ -1211,37 +1016,6 @@ func _build_collider_and_procedural_rig() -> void:
 	ring_inst.position = Vector3(0.0, 0.022, 0.0)
 	ring_inst.scale = Vector3(1.0, 0.15, 1.0)
 	add_child(ring_inst)
-
-
-func _build_limb(pivot_pos: Vector3, box_size: Vector3, mat: Material, mesh_offset: Vector3) -> Node3D:
-	var pivot := Node3D.new()
-	pivot.position = pivot_pos
-	_add_mesh(pivot, _box_mesh(box_size), mesh_offset, mat)
-	return pivot
-
-
-func _build_leg(pivot_pos: Vector3, shorts_mat: Material, skin_mat: Material, shoe_mat: Material) -> Node3D:
-	var pivot := Node3D.new()
-	pivot.position = pivot_pos
-	_add_mesh(pivot, _box_mesh(Vector3(0.19, 0.36, 0.22)), Vector3(0.0, -0.18, 0.0), shorts_mat)
-	_add_mesh(pivot, _box_mesh(Vector3(0.12, 0.50, 0.13)), Vector3(0.0, -0.60, 0.0), skin_mat)
-	_add_mesh(pivot, _box_mesh(Vector3(0.15, 0.11, 0.28)), Vector3(0.0, -0.90, -0.05), shoe_mat)
-	return pivot
-
-
-func _box_mesh(box_size: Vector3) -> BoxMesh:
-	var m := BoxMesh.new()
-	m.size = box_size
-	return m
-
-
-func _add_mesh(parent: Node3D, mesh: Mesh, pos: Vector3, mat: Material) -> MeshInstance3D:
-	var inst := MeshInstance3D.new()
-	inst.mesh = mesh
-	inst.material_override = mat
-	inst.position = pos
-	parent.add_child(inst)
-	return inst
 
 
 func _setup_audio() -> void:
