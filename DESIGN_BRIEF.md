@@ -1,16 +1,16 @@
-# MBBL4K — Architecture & Design Brief (Godot 4.6 / Typed GDScript)
+# MBBL4K — Architecture & Design Brief (Godot 4.8 / Typed GDScript)
 
-> Living architecture brief updated after choosing **Godot 4.6 (Standard, Typed GDScript, Jolt Physics)** for fast iteration, tiny install/build footprint, native Blender `.glb` pipeline, and clean PC-first (Windows Steam + future Mac mini) → Mobile later shipping.
+> Living architecture brief updated after choosing **Godot 4.8 (Standard, Typed GDScript, Jolt Physics)** for fast iteration, tiny install/build footprint, native Blender `.glb` pipeline, and clean PC-first (Windows Steam + future Mac mini) → Mobile later shipping.
 
 ## 1. Vision & Scope
 - **Original IP Basketball Game (Zero NBA teams/logos/ripped assets):** Built 100% cleanly for full ownership (MIT-licensed engine, 0% royalties) and publishing on **Windows PC (Steam)** first, **macOS (Apple Silicon Mac mini)** next, and **Mobile (Android/iOS)** down the line.
-- **Visual Target:** **Semi-realistic (NBA 2K14–2K20 tier fidelity)** — crisp PBR skin/jersey textures, baked sunlight (`LightmapGI`) + lightweight dynamic shadows, clearcoat hardwood / Pinoy concrete court materials, AgX filmic tonemapping, and rewritten Godot 4.6 SSR. Designed to run at **120+ FPS on PC**, smoothly on **Apple Silicon**, and **60 FPS on mid-range Mobile** with a lean download size (~150 MB – 1 GB).
+- **Visual Target:** **Semi-realistic (NBA 2K14–2K20 tier fidelity)** — crisp PBR skin/jersey textures, baked sunlight (`LightmapGI`) + lightweight dynamic shadows, clearcoat hardwood / Pinoy concrete court materials, AgX filmic tonemapping, and rewritten Godot 4.8 SSR. Designed to run at **120+ FPS on PC**, smoothly on **Apple Silicon**, and **60 FPS on mid-range Mobile** with a lean download size (~150 MB – 1 GB).
 - **Culture & World:** Custom **Pinoy streetball & basketball universe** — Barangay covered courts, street half-courts, pro arenas, custom voice commentator (Taglish / English), reusable AnimationPlayer cutscenes, and an expandable walkable open-world hub ("GTA-lite" / Yakuza-density neighborhood).
 
 ## 2. Developer Machine & Environment
-- **Engine:** **Godot 4.6 (Standard, Typed GDScript)** with **Jolt Physics** (default 3D physics engine) and **Forward+** renderer (with Mobile renderer compatibility in mind).
-- **Dev Hardware:** NVIDIA RTX 4070 Windows PC (great for Godot 4.6 + Blender + local AI video-to-mocap for custom shooting forms & dribble moves), with native macOS builds compiled on a future Mac mini.
-- **Storage Note:** Unzip Godot 4.6 (~120 MB) to `E:\Godot\` and keep `MBBL4K` on `E:` drive.
+- **Engine:** **Godot 4.8 (Standard, Typed GDScript)** with **Jolt Physics** (default 3D physics engine) and **Forward+** renderer (with Mobile renderer compatibility in mind).
+- **Dev Hardware:** NVIDIA RTX 4070 Windows PC (great for Godot 4.8 + Blender + local AI video-to-mocap for custom shooting forms & dribble moves), with native macOS builds compiled on a future Mac mini.
+- **Storage Note:** Unzip Godot 4.8 (~120 MB) to `E:\Godot\` and keep `MBBL4K` on `E:` drive.
 - **Input:** Unified Godot `InputMap` actions (`move_*`, `sprint`, `shoot`, `crossover`, `pass_ball`, `defend`, `reset_ball`) supporting **PC Gamepad, Keyboard/Mouse**, and future **Mobile Touch Controls** seamlessly.
 
 ## 3. Core Technical Pillars
@@ -23,7 +23,7 @@
    - **Shooting:** Compute shot outcome first (Shot Meter timing + defender contest % + rating) → solve exact ballistic arc to rim/backboard target → hand off to **Jolt Physics** (`RigidBody3D`) for realistic rim bounces & rebounds (with clean swish pass-through on green releases).
 3. **Modular Animation Architecture (Built for Custom Shooting Forms!):**
    - **Single Unified Rig (Blender `.glb`):** Every player (male, female, tall, stocky, slim) shares one humanoid skeleton with **Blend Shapes (Morph Targets) + Bone Scaling** for unlimited body variety.
-   - **Upper/Lower Split:** Godot `AnimationTree` (8-way locomotion BlendSpace2D + bone-filtered upper-body layer + Godot 4.6 native `IKModifier3D` for foot planting and ball/hand alignment) driven by plug-and-play `JumpShotData` (`gather_time`, `peak_release_time`, `green_window_ms`, `ball_release_offset`).
+   - **Upper/Lower Split:** Godot `AnimationTree` (8-way locomotion BlendSpace2D + bone-filtered upper-body layer + Godot 4.8 native `IKModifier3D` for foot planting and ball/hand alignment) driven by plug-and-play `JumpShotData` (`gather_time`, `peak_release_time`, `green_window_ms`, `ball_release_offset`).
    - **Legal & Custom Animation Sources:** Start with procedural/Mixamo/CMU mocap, then expand with **user-recorded smartphone video → local RTX 4070 AI Video-to-Mocap (GVHMR → Blender → `.glb`)** so real-life shooting forms & crossovers drop straight into `JumpShotData`.
 4. **Custom Art Pipeline Compatibility:**
    - Direct Blender `.glb` / `.blend` import for original sculpted character heads, jerseys, and Pinoy Barangay court props.
