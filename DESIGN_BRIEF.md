@@ -11,7 +11,7 @@
 - **Engine:** **Godot 4.8 (Standard, Typed GDScript)** with **Jolt Physics** (default 3D physics engine) and **Forward+** renderer (with Mobile renderer compatibility in mind).
 - **Dev Hardware:** NVIDIA RTX 4070 Windows PC (great for Godot 4.8 + Blender + local AI video-to-mocap for custom shooting forms & dribble moves), with native macOS builds compiled on a future Mac mini.
 - **Storage Note:** Unzip Godot 4.8 (~120 MB) to `E:\Godot\` and keep `MBBL4K` on `E:` drive.
-- **Input:** Unified Godot `InputMap` actions (`move_*`, `sprint`, `shoot`, `crossover`, `pass_ball`, `defend`, `reset_ball`) supporting **PC Gamepad, Keyboard/Mouse**, and future **Mobile Touch Controls** seamlessly.
+- **Input:** Unified Godot `InputMap` actions following the official **NBA 2K14 Xbox / PlayStation Pro-Stick & PC Keyboard** scheme (plus future Mobile Touch) — see [CONTROLS.md](CONTROLS.md) for the full active & reserved mapping table.
 
 ## 3. Core Technical Pillars
 1. **Clean Typed GDScript Core + Data-Driven `.tres` Packs (Optional C++ GDExtension if ever needed):**

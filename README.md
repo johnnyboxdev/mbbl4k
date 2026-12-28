@@ -33,4 +33,4 @@
 - `scripts/ui/` — Dynamic screen-space Shot Meter, Taglish hype callouts, shootaround HUD
 - `shaders/` — Net swish ripple shader
 
-See [DESIGN_BRIEF.md](DESIGN_BRIEF.md) for the full architecture and 5-phase roadmap.
+See [CONTROLS.md](CONTROLS.md) for the complete Offense, Pro-Stick, Defense, and planned Phase 2–5 input mapping reference, and [DESIGN_BRIEF.md](DESIGN_BRIEF.md) for the full architecture and roadmap.
