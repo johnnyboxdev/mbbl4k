@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="JumpShotData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://data/resources/jump_shot_data.gd" id="1_js"]
+
+[resource]
+script = ExtResource("1_js")
+display_name = "Quick-Trigger Sniper"
+description = "Fast one-motion release built for pull-up threes."
+gather_time = 0.11
+peak_release_time = 0.43
+max_hold_time = 0.72
+green_window_ms = 36.0
+good_window_ms = 98.0
+jump_height = 0.44
+arc_clearance_above_rim = 1.65
+ball_release_offset = Vector3(0.12, 2.24, -0.26)
+backspin_rad_sec = 18.0

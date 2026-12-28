@@ -1,24 +1,23 @@
-# Unreal Engine 5 generated/local files
-Binaries/
-DerivedDataCache/
-Intermediate/
-Saved/
-Build/
-.vs/
+# Godot 4+ specific ignores
+.godot/
+*.translation
+
+# Godot-specific ignores (exports & local editor config)
+export_presets.cfg
+exports/
+builds/
+
+# Imported assets cache (keep .import files tracked? Track .import if binary assets exist; ignore temp caches)
+*.tmp
+*.log
+
+# Blender backups
+*.blend1
+*.blend2
+
+# IDE / OS / Python
 .vscode/
 .idea/
-*.sln
-*.suo
-*.opensdf
-*.sdf
-*.VC.db
-*.VC.opendb
-*.xcodeproj
-*.xcworkspace
-*.log
-*.tmp
-
-# OS & Python
 .DS_Store
 Thumbs.db
 .venv/

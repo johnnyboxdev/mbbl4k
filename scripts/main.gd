@@ -1,0 +1,70 @@
+extends Node3D
+## Phase 1 Shootaround Sandbox Orchestrator.
+## Connects BarangayCourt, BasketballHoop, Basketball, HoopsPlayer, FollowCamera, and ShootaroundHUD.
+
+@onready var court: BarangayCourt = $BarangayCourt
+@onready var ball: Basketball = $Basketball
+@onready var player: HoopsPlayer = $HoopsPlayer
+@onready var follow_camera: FollowCamera = $FollowCamera
+@onready var hud: ShootaroundHUD = $ShootaroundHUD
+
+var stats: ShootaroundStats = ShootaroundStats.new()
+var _sfx_swish: AudioStreamWAV
+var _sfx_player: AudioStreamPlayer
+
+
+func _ready() -> void:
+	_sfx_swish = SfxSynth.make_swish()
+	_sfx_player = AudioStreamPlayer.new()
+	add_child(_sfx_player)
+
+	# Wire references
+	follow_camera.setup(player, court, ball)
+	hud.setup(player, follow_camera)
+	player.setup(court, ball, follow_camera)
+
+	# Connect gameplay signals
+	player.shot_meter_changed.connect(hud.update_shot_meter)
+	player.shot_released.connect(_on_shot_released)
+	player.jumpshot_pack_changed.connect(hud.update_jumpshot_pack)
+	player.dunk_slammed.connect(_on_dunk_slammed)
+
+	follow_camera.camera_mode_changed.connect(hud.update_camera_mode)
+	ball.shot_resolved.connect(_on_ball_shot_resolved)
+	if court.hoop != null:
+		court.hoop.shot_made.connect(_on_hoop_shot_made)
+
+	hud.update_stats(stats)
+
+
+func _on_shot_released(plan: ShotSolver.ShotPlan) -> void:
+	stats.record_attempt(plan.is_three)
+	hud.show_release_feedback(plan)
+	hud.update_stats(stats)
+
+
+func _on_dunk_slammed() -> void:
+	follow_camera.add_shake(0.55)
+
+
+func _on_hoop_shot_made(scored_ball: Node3D, is_clean_swish: bool) -> void:
+	if scored_ball != ball:
+		return
+	if _sfx_player != null and _sfx_swish != null:
+		_sfx_player.stream = _sfx_swish
+		_sfx_player.volume_db = -1.5 if is_clean_swish else -4.5
+		_sfx_player.pitch_scale = randf_range(0.95, 1.07)
+		_sfx_player.play()
+	ball.mark_scored()
+
+
+func _on_ball_shot_resolved(made: bool, plan: ShotSolver.ShotPlan) -> void:
+	if plan == null:
+		return
+	if made:
+		var hype: String = stats.record_make(plan.is_three, plan.is_green, plan.is_dunk)
+		hud.show_hype_callout(hype, true)
+	else:
+		var miss_msg: String = stats.record_miss(plan.outcome)
+		hud.show_hype_callout(miss_msg, false)
+	hud.update_stats(stats)

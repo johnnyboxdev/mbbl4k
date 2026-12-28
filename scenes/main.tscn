@@ -1,0 +1,25 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="PackedScene" path="res://scenes/court/barangay_court.tscn" id="2_court"]
+[ext_resource type="PackedScene" path="res://scenes/ball/basketball.tscn" id="3_ball"]
+[ext_resource type="PackedScene" path="res://scenes/player/hoops_player.tscn" id="4_player"]
+[ext_resource type="Script" path="res://scripts/player/follow_camera.gd" id="5_cam"]
+[ext_resource type="PackedScene" path="res://scenes/ui/shootaround_hud.tscn" id="6_hud"]
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_main")
+
+[node name="BarangayCourt" parent="." instance=ExtResource("2_court")]
+
+[node name="Basketball" parent="." instance=ExtResource("3_ball")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1.8)
+
+[node name="HoopsPlayer" parent="." instance=ExtResource("4_player")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1.8)
+
+[node name="FollowCamera" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.4, 7.6)
+script = ExtResource("5_cam")
+
+[node name="ShootaroundHUD" parent="." instance=ExtResource("6_hud")]
