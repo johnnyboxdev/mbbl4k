@@ -28,7 +28,22 @@ import bpy
 from mathutils import Vector
 
 
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+def _resolve_script_dir():
+    # Works when run from Blender's Scripting Text Editor (Open -> Run Script)!
+    for txt in bpy.data.texts:
+        if txt.filepath:
+            p = bpy.path.abspath(txt.filepath)
+            if os.path.exists(os.path.join(os.path.dirname(p), "mbbl4k_player14.glb")):
+                return os.path.dirname(p)
+    # Works when run via CLI (`blender --python setup_blender_rig.py` / open_in_blender.bat)
+    if "__file__" in globals():
+        cand = os.path.dirname(os.path.abspath(__file__))
+        if os.path.exists(os.path.join(cand, "mbbl4k_player14.glb")):
+            return cand
+    return os.path.dirname(bpy.path.abspath(bpy.data.filepath)) if bpy.data.filepath else os.getcwd()
+
+
+SCRIPT_DIR = _resolve_script_dir()
 GLB_PATH = os.path.join(SCRIPT_DIR, "mbbl4k_player14.glb")
 BLEND_OUT = os.path.join(SCRIPT_DIR, "mbbl4k_player14.blend")
 
