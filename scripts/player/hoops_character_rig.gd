@@ -42,17 +42,109 @@ var _walk_cycle: float = 0.0
 var _idle_breath: float = 0.0
 
 
+## Blender-exported character (Godot humanoid skeleton). If missing, the procedural rig is used.
+const MODEL_PATH: String = "res://assets/characters/mbbl4k_player14.glb"
+const ANIM_IDLE: String = "Idle_Ready"
+const ANIM_JUMPER: String = "Jumper_Longbomb"
+
+var _model: Node3D
+var _model_skel: Skeleton3D
+var _model_anim: AnimationPlayer
+var _model_prev_state: int = -1
+
+
 func _ready() -> void:
 	_build_athletic_rig()
+	_try_load_model()
+
+
+func _try_load_model() -> void:
+	if not ResourceLoader.exists(MODEL_PATH):
+		return
+	var scene := load(MODEL_PATH) as PackedScene
+	if scene == null:
+		return
+	var inst := scene.instantiate() as Node3D
+	if inst == null:
+		return
+	# glTF characters face +Z; the game faces -Z.
+	inst.rotation.y = PI
+	add_child(inst)
+	_model = inst
+	_model_skel = _find_node_of_type(inst, "Skeleton3D") as Skeleton3D
+	_model_anim = _find_node_of_type(inst, "AnimationPlayer") as AnimationPlayer
+	if _model_skel == null or _model_anim == null:
+		push_warning("Rig: %s lacks Skeleton3D/AnimationPlayer, using procedural rig." % MODEL_PATH)
+		inst.queue_free()
+		_model = null
+		return
+	if pelvis != null:
+		pelvis.visible = false
+	for anim_name in [ANIM_IDLE]:
+		if _model_anim.has_animation(anim_name):
+			_model_anim.get_animation(anim_name).loop_mode = Animation.LOOP_LINEAR
+	print("Rig: imported model active. Animations: ", _model_anim.get_animation_list())
+	_play_model(ANIM_IDLE)
+
+
+func _find_node_of_type(root: Node, type_name: String) -> Node:
+	if root.is_class(type_name):
+		return root
+	for c in root.get_children():
+		var r := _find_node_of_type(c, type_name)
+		if r != null:
+			return r
+	return null
+
+
+func _play_model(anim_name: String) -> void:
+	if _model_anim == null or not _model_anim.has_animation(anim_name):
+		return
+	if _model_anim.current_animation == anim_name and _model_anim.is_playing():
+		return
+	_model_anim.play(anim_name, 0.12)
+
+
+func _update_model(anim: Dictionary) -> void:
+	var state: int = int(anim.get("state", 0))
+	var in_shot: bool = state == HoopsPlayer.PlayerState.JUMP_SHOT_GATHER \
+		or state == HoopsPlayer.PlayerState.JUMP_SHOT_FOLLOWTHROUGH
+	if in_shot:
+		# Restart the clip only when a new shot begins.
+		if _model_prev_state != HoopsPlayer.PlayerState.JUMP_SHOT_GATHER \
+				and _model_prev_state != HoopsPlayer.PlayerState.JUMP_SHOT_FOLLOWTHROUGH:
+			if _model_anim.has_animation(ANIM_JUMPER):
+				_model_anim.play(ANIM_JUMPER, 0.08)
+				_model_anim.seek(0.0, true)
+	elif _model_anim.current_animation != ANIM_IDLE or not _model_anim.is_playing():
+		_play_model(ANIM_IDLE)
+	_model_prev_state = state
+
+
+func _bone_world(bone_name: String) -> Vector3:
+	var idx: int = _model_skel.find_bone(bone_name)
+	if idx < 0:
+		return global_position
+	return _model_skel.global_transform * _model_skel.get_bone_global_pose(idx).origin
+
+
+func _hand_world(side: String) -> Vector3:
+	var wrist: Vector3 = _bone_world(side + "Hand")
+	var knuckle: Vector3 = _bone_world(side + "MiddleProximal")
+	return wrist.lerp(knuckle, 0.6)
 
 
 func get_right_hand_world_pos() -> Vector3:
+	if _model != null:
+		return _hand_world("Right")
 	if r_hand_socket != null:
 		return r_hand_socket.global_position
 	return global_position + Vector3(0.25, 1.1, -0.3)
 
 
 func get_left_hand_world_pos() -> Vector3:
+	if _model != null:
+		return _hand_world("Left")
 	if l_hand_socket != null:
 		return l_hand_socket.global_position
 	return global_position + Vector3(-0.25, 1.1, -0.3)
@@ -63,6 +155,8 @@ func get_two_hand_ball_world_pos() -> Vector3:
 
 
 func get_shooting_hand_world_pos() -> Vector3:
+	if _model != null:
+		return _hand_world("Right") + Vector3(0.0, 0.08, 0.0)
 	if r_hand_socket != null:
 		# Ball sits cleanly on fingertips/palm above the cocked shooting wrist.
 		return r_hand_socket.global_position + Vector3(0.0, 0.11, 0.0)
@@ -70,6 +164,9 @@ func get_shooting_hand_world_pos() -> Vector3:
 
 
 func update_pose(delta: float, anim: Dictionary) -> void:
+	if _model != null:
+		_update_model(anim)
+		return
 	if pelvis == null:
 		return
 
