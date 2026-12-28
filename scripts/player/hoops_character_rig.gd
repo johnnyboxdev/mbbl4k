@@ -574,16 +574,15 @@ func update_pose(delta: float, anim: Dictionary) -> void:
 
 
 func _build_athletic_rig() -> void:
-	# Clean athletic materials (Pinoy royal blue / crimson / gold streetball uniform!)
+	# Iconic Pinoy Barangay streetball look: Yellow #14 jersey + royal blue trim + rubber tsinelas!
 	var skin_mat := _mat(Color(0.74, 0.52, 0.37), 0.56, 0.0)
-	var jersey_mat := _mat(Color(0.08, 0.24, 0.62), 0.52, 0.04)
-	var jersey_accent := _mat(Color(0.95, 0.75, 0.16), 0.42, 0.08)
-	var shorts_mat := _mat(Color(0.78, 0.14, 0.16), 0.58, 0.02)
+	var jersey_mat := _mat(Color(0.98, 0.78, 0.10), 0.50, 0.04)
+	var jersey_accent := _mat(Color(0.08, 0.22, 0.56), 0.44, 0.06)
+	var shorts_mat := _mat(Color(0.10, 0.20, 0.44), 0.58, 0.02)
 	var sleeve_mat := _mat(Color(0.11, 0.12, 0.15), 0.65, 0.0) # Black athletic shooting sleeve!
-	var sock_mat := _mat(Color(0.95, 0.95, 0.96), 0.72, 0.0)
-	var shoe_main := _mat(Color(0.96, 0.96, 0.98), 0.38, 0.05)
-	var shoe_trim := _mat(Color(0.09, 0.25, 0.62), 0.42, 0.06)
-	var shoe_sole := _mat(Color(0.95, 0.75, 0.16), 0.55, 0.0)
+	var slipper_top := _mat(Color(0.96, 0.96, 0.97), 0.68, 0.0) # Classic white rubber footbed
+	var slipper_strap := _mat(Color(0.08, 0.34, 0.78), 0.58, 0.0) # Classic Pinoy tsinelas blue strap
+	var slipper_sole := _mat(Color(0.08, 0.30, 0.70), 0.72, 0.0) # Classic blue rubber outsole
 	var hair_mat := _mat(Color(0.08, 0.07, 0.07), 0.85, 0.0)
 
 	# 1. Pelvis / Hips root
@@ -606,7 +605,7 @@ func _build_athletic_rig() -> void:
 	waistband.bottom_radius = 0.170
 	waistband.height = 0.045
 	waistband.radial_segments = 16
-	var wb_inst := _add_mesh(pelvis, waistband, Vector3(0.0, 0.12, 0.0), jersey_accent)
+	var wb_inst := _add_mesh(pelvis, waistband, Vector3(0.0, 0.12, 0.0), jersey_mat)
 	wb_inst.scale = Vector3(1.14, 1.0, 0.78)
 
 	# 2. SpineLower (Abdomen / Core) -> SpineUpper (Athletic V-Taper Chest)
@@ -644,24 +643,24 @@ func _build_athletic_rig() -> void:
 	collar.ring_segments = 8
 	_add_mesh(spine_upper, collar, Vector3(0.0, 0.30, 0.0), jersey_accent)
 
-	# Crisp jersey #4 on back & chest so player silhouette feels authentic!
+	# Crisp jersey #14 on back & chest!
 	var back_num := Label3D.new()
-	back_num.text = "4"
-	back_num.font_size = 96
-	back_num.pixel_size = 0.0024
-	back_num.modulate = Color(0.98, 0.80, 0.18)
+	back_num.text = "14"
+	back_num.font_size = 86
+	back_num.pixel_size = 0.0022
+	back_num.modulate = Color(0.07, 0.18, 0.48)
 	back_num.outline_size = 6
-	back_num.outline_modulate = Color(0.04, 0.08, 0.18)
+	back_num.outline_modulate = Color(0.98, 0.98, 1.0)
 	back_num.position = Vector3(0.0, 0.16, 0.155)
 	spine_upper.add_child(back_num)
 
 	var front_num := Label3D.new()
-	front_num.text = "4"
-	front_num.font_size = 80
-	front_num.pixel_size = 0.0021
-	front_num.modulate = Color(0.98, 0.80, 0.18)
+	front_num.text = "14"
+	front_num.font_size = 74
+	front_num.pixel_size = 0.0019
+	front_num.modulate = Color(0.07, 0.18, 0.48)
 	front_num.outline_size = 5
-	front_num.outline_modulate = Color(0.04, 0.08, 0.18)
+	front_num.outline_modulate = Color(0.98, 0.98, 1.0)
 	front_num.position = Vector3(0.0, 0.16, -0.155)
 	front_num.rotation_degrees.y = 180.0
 	spine_upper.add_child(front_num)
@@ -723,14 +722,14 @@ func _build_athletic_rig() -> void:
 	r_hand_socket = r_arm_nodes["socket"]
 	spine_upper.add_child(r_shoulder)
 
-	# 5. Left & Right Articulated Legs (Hip -> Knee -> Ankle -> Athletic Sneaker!)
-	var l_leg_nodes: Dictionary = _build_leg("Left", Vector3(-0.125, -0.02, 0.0), shorts_mat, jersey_accent, skin_mat, sock_mat, shoe_main, shoe_trim, shoe_sole)
+	# 5. Left & Right Articulated Legs (Hip -> Knee -> Ankle -> Bare Foot + Pinoy Rubber Slippers / Tsinelas!)
+	var l_leg_nodes: Dictionary = _build_leg("Left", Vector3(-0.125, -0.02, 0.0), shorts_mat, jersey_mat, skin_mat, slipper_top, slipper_strap, slipper_sole)
 	l_hip = l_leg_nodes["hip"]
 	l_knee = l_leg_nodes["knee"]
 	l_ankle = l_leg_nodes["ankle"]
 	pelvis.add_child(l_hip)
 
-	var r_leg_nodes: Dictionary = _build_leg("Right", Vector3(0.125, -0.02, 0.0), shorts_mat, jersey_accent, skin_mat, sock_mat, shoe_main, shoe_trim, shoe_sole)
+	var r_leg_nodes: Dictionary = _build_leg("Right", Vector3(0.125, -0.02, 0.0), shorts_mat, jersey_mat, skin_mat, slipper_top, slipper_strap, slipper_sole)
 	r_hip = r_leg_nodes["hip"]
 	r_knee = r_leg_nodes["knee"]
 	r_ankle = r_leg_nodes["ankle"]
@@ -810,10 +809,9 @@ func _build_leg(
 	shorts_mat: Material,
 	trim_mat: Material,
 	skin_mat: Material,
-	sock_mat: Material,
-	shoe_main: Material,
-	shoe_trim: Material,
-	shoe_sole: Material
+	slipper_top: Material,
+	slipper_strap: Material,
+	slipper_sole: Material
 ) -> Dictionary:
 	var hip := Node3D.new()
 	hip.name = "%sHip" % prefix
@@ -827,7 +825,7 @@ func _build_leg(
 	short_leg.radial_segments = 14
 	_add_mesh(hip, short_leg, Vector3(0.0, -0.16, 0.0), shorts_mat)
 
-	# Gold hem trim on basketball shorts
+	# Yellow hem trim on basketball shorts
 	var hem := CylinderMesh.new()
 	hem.top_radius = 0.120
 	hem.bottom_radius = 0.120
@@ -849,46 +847,71 @@ func _build_leg(
 	kneecap.height = 0.124
 	_add_mesh(knee, kneecap, Vector3.ZERO, skin_mat)
 
-	# Athletic calf / shin (0.43m knee-to-ankle)
+	# Full bare athletic calf & lower shin (no socks — true tsinelas hooper!)
 	var calf := CylinderMesh.new()
 	calf.top_radius = 0.064
-	calf.bottom_radius = 0.044
-	calf.height = 0.28
+	calf.bottom_radius = 0.038
+	calf.height = 0.43
 	calf.radial_segments = 12
-	_add_mesh(knee, calf, Vector3(0.0, -0.14, 0.0), skin_mat)
+	_add_mesh(knee, calf, Vector3(0.0, -0.215, 0.0), skin_mat)
 
-	# White athletic crew sock on lower shin
-	var sock := CylinderMesh.new()
-	sock.top_radius = 0.048
-	sock.bottom_radius = 0.045
-	sock.height = 0.16
-	sock.radial_segments = 12
-	_add_mesh(knee, sock, Vector3(0.0, -0.35, 0.0), sock_mat)
-
-	# Bending Ankle -> Multi-piece Basketball Sneaker!
+	# Bending Ankle -> Bare Foot + Classic Pinoy Rubber Slippers (Tsinelas)!
 	var ankle := Node3D.new()
 	ankle.name = "%sAnkle" % prefix
 	ankle.position = Vector3(0.0, -0.43, 0.0)
 	knee.add_child(ankle)
 
-	# Sneaker upper + sculpted toe box + gold sole
-	var heel := BoxMesh.new()
-	heel.size = Vector3(0.115, 0.075, 0.17)
-	_add_mesh(ankle, heel, Vector3(0.0, -0.025, -0.025), shoe_main)
+	# Bare foot heel/instep + rounded bare toes
+	var ankle_ball := SphereMesh.new()
+	ankle_ball.radius = 0.042
+	ankle_ball.height = 0.084
+	_add_mesh(ankle, ankle_ball, Vector3(0.0, -0.015, 0.005), skin_mat)
 
-	var collar_accent := BoxMesh.new()
-	collar_accent.size = Vector3(0.118, 0.032, 0.11)
-	_add_mesh(ankle, collar_accent, Vector3(0.0, 0.005, 0.005), shoe_trim)
+	var foot_body := BoxMesh.new()
+	foot_body.size = Vector3(0.092, 0.044, 0.155)
+	_add_mesh(ankle, foot_body, Vector3(0.0, -0.036, -0.045), skin_mat)
 
-	var toe := SphereMesh.new()
-	toe.radius = 0.056
-	toe.height = 0.072
-	var toe_inst := _add_mesh(ankle, toe, Vector3(0.0, -0.035, -0.115), shoe_main)
-	toe_inst.scale = Vector3(1.0, 0.9, 1.35)
+	var bare_toes := SphereMesh.new()
+	bare_toes.radius = 0.045
+	bare_toes.height = 0.044
+	var toes_inst := _add_mesh(ankle, bare_toes, Vector3(0.0, -0.040, -0.125), skin_mat)
+	toes_inst.scale = Vector3(1.05, 0.85, 1.25)
 
-	var sole := BoxMesh.new()
-	sole.size = Vector3(0.122, 0.024, 0.275)
-	_add_mesh(ankle, sole, Vector3(0.0, -0.068, -0.055), shoe_sole)
+	# Classic Pinoy two-tone rubber slipper (Tsinelas) flatbed: white footbed + blue outsole!
+	var footbed := BoxMesh.new()
+	footbed.size = Vector3(0.114, 0.012, 0.255)
+	_add_mesh(ankle, footbed, Vector3(0.0, -0.064, -0.058), slipper_top)
+
+	var toe_tip_top := CylinderMesh.new()
+	toe_tip_top.top_radius = 0.057
+	toe_tip_top.bottom_radius = 0.057
+	toe_tip_top.height = 0.012
+	toe_tip_top.radial_segments = 14
+	_add_mesh(ankle, toe_tip_top, Vector3(0.0, -0.064, -0.175), slipper_top)
+	_add_mesh(ankle, toe_tip_top, Vector3(0.0, -0.064, 0.060), slipper_top)
+
+	var outsole := BoxMesh.new()
+	outsole.size = Vector3(0.116, 0.014, 0.257)
+	_add_mesh(ankle, outsole, Vector3(0.0, -0.076, -0.058), slipper_sole)
+
+	var toe_tip_bot := CylinderMesh.new()
+	toe_tip_bot.top_radius = 0.058
+	toe_tip_bot.bottom_radius = 0.058
+	toe_tip_bot.height = 0.014
+	toe_tip_bot.radial_segments = 14
+	_add_mesh(ankle, toe_tip_bot, Vector3(0.0, -0.076, -0.175), slipper_sole)
+	_add_mesh(ankle, toe_tip_bot, Vector3(0.0, -0.076, 0.060), slipper_sole)
+
+	# Classic rubber Y-strap meeting between the toes!
+	var post := CylinderMesh.new()
+	post.top_radius = 0.008
+	post.bottom_radius = 0.008
+	post.height = 0.042
+	_add_mesh(ankle, post, Vector3(0.0, -0.042, -0.132), slipper_strap)
+
+	for side: float in [-1.0, 1.0]:
+		var strap := _add_mesh(ankle, _cap(0.010, 0.125), Vector3(side * 0.032, -0.030, -0.088), slipper_strap)
+		strap.rotation_degrees = Vector3(68.0, side * 26.0, -side * 34.0)
 
 	return {
 		"hip": hip,
