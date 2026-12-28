@@ -27,6 +27,8 @@ var _shot_elapsed: float = 0.0
 var _shot_scored: bool = false
 var _shot_resolved_emitted: bool = false
 var _swish_passthrough_active: bool = false
+var _bank_kiss_done: bool = false
+var _gravity: float = 9.8
 var _sfx_bounce: AudioStreamWAV
 var _sfx_rim: AudioStreamWAV
 var _sfx_backboard: AudioStreamWAV
@@ -35,6 +37,7 @@ var _last_contact_sfx_time: float = -10.0
 
 
 func _ready() -> void:
+	_gravity = float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
 	mass = 0.62
 	gravity_scale = 1.0
 	continuous_cd = true
@@ -70,7 +73,7 @@ func _physics_process(delta: float) -> void:
 
 		# Resolve a missed shot cleanly if it bounces on the floor or times out without scoring.
 		if not _shot_resolved_emitted and _shot_elapsed > 0.65:
-			if global_position.y <= BALL_RADIUS + 0.08 or _shot_elapsed > 2.6:
+			if global_position.y <= BALL_RADIUS + 0.08 or _shot_elapsed > 2.8:
 				_resolve_shot(false)
 
 	# Authentic NBA 2K court settle -> smooth roll -> natural stop physics!
@@ -117,6 +120,7 @@ func set_controlled() -> void:
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
 	_swish_passthrough_active = false
+	_bank_kiss_done = false
 	active_plan = null
 
 
@@ -134,6 +138,7 @@ func launch_shot(start_pos: Vector3, plan: ShotSolver.ShotPlan, hoop: Basketball
 	_shot_elapsed = 0.0
 	_shot_scored = false
 	_shot_resolved_emitted = false
+	_bank_kiss_done = false
 	pickup_cooldown = 0.55
 
 	if hoop_ref != null:
@@ -147,8 +152,8 @@ func launch_shot(start_pos: Vector3, plan: ShotSolver.ShotPlan, hoop: Basketball
 	global_position = start_pos
 	collision_layer = LAYER_BALL
 
-	# Guarantee clean pass-through on pure GREEN swishes & dunks so physics jitter never robs a green release.
-	if plan.outcome == ShotSolver.Outcome.SWISH or plan.is_dunk:
+	# Guarantee clean pass-through on pure GREEN swishes, made bank drops & dunks.
+	if plan.outcome == ShotSolver.Outcome.SWISH or plan.is_dunk or (plan.is_bank_shot and plan.is_make):
 		_swish_passthrough_active = true
 		collision_mask = LAYER_FLOOR | LAYER_BACKBOARD
 	else:
@@ -214,11 +219,26 @@ func _on_body_entered(body: Node) -> void:
 			hoop_ref.notify_rim_contact(speed)
 		_play_contact_sfx(_sfx_rim, now, -5.0, 0.92, 1.12)
 	elif body.name == "BackboardBody":
-		# Tempered glass softens hard banks slightly like NBA 2K shooter's touch.
-		linear_velocity *= 0.82
+		# Tim Duncan Bank Shot kiss off the glass straight into the rim!
+		if state == BallState.SHOT_FLIGHT and active_plan != null and active_plan.is_bank_shot and not _bank_kiss_done:
+			_bank_kiss_done = true
+			if active_plan.is_make:
+				var drop_apex: float = maxf(global_position.y + 0.08, active_plan.target_pos.y + 0.25)
+				var solved: Dictionary = ShotSolver.solve_ballistic_velocity(
+					global_position,
+					active_plan.target_pos,
+					drop_apex,
+					_gravity
+				)
+				linear_velocity = solved["velocity"]
+			else:
+				linear_velocity *= 0.82
+		else:
+			# Tempered glass softens hard banks slightly like NBA 2K shooter's touch.
+			linear_velocity *= 0.82
 		if hoop_ref != null:
 			hoop_ref.notify_backboard_contact(speed)
-		_play_contact_sfx(_sfx_backboard, now, -6.0, 0.95, 1.05)
+		_play_contact_sfx(_sfx_backboard, now, -5.0, 0.95, 1.05)
 	elif body.name == "CourtFloorBody":
 		if absf(linear_velocity.y) > 0.75:
 			var vol: float = clampf(lerpf(-18.0, -2.0, absf(linear_velocity.y) / 8.0), -18.0, -2.0)

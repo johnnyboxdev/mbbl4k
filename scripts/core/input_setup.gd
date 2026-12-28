@@ -1,103 +1,133 @@
 extends Node
-## Bootstraps NBA 2K14-style Xbox Gamepad + Keyboard/Mouse InputMap actions at startup.
-## Xbox layout:
-## - Left Stick: Move        | RT: Sprint
-## - X: Shoot / Pump Fake    | A: Pass (or Call Ball in shootaround)
-## - Right Stick (Pro-Stick): Crossovers, Behind-the-Back, Pump Fake (flick down), Shoot (hold down)
-## - Y: Reset/Call Ball      | LB: Swap Shot Pack | Back: Toggle Camera
+## Official NBA 2K14 PC / Xbox (XInput) + PlayStation controller & keyboard bindings.
+##
+## Xbox Offense:
+## - Left Stick: Move             | Right Stick: Pro-Stick (Flick = Dribble, Hold = Shoot/Finish)
+## - X: Shoot (Tap=Fake, Hold=Shot)| A: Pass (or Call Ball in shootaround)
+## - B: Bounce / Flashy Pass      | Y (Hold): Post Up
+## - RT: Sprint / Turbo           | LT: Isomotion / Protect Ball (Defense: Intense-D)
+## - LB: Call Screen              | RB: Icon Pass
+## - D-Pad Left/Right: Swap Shot Pack (Call Play slot)
+## - D-Pad Up / Back: Toggle Camera | D-Pad Down: Quick Reset Ball
+##
+## Keyboard Defaults (classic NBA 2K14 PC):
+## - Arrow Keys: Move  | Space: Pass  | D: Shoot  | Shift: Sprint  | E: Post Up
+## - Ctrl: LT Modifier | Q: Icon Pass | Tab: Swap Shot Pack | R: Reset Ball | V: Camera
+## - J / L / I / K: Right Stick Pro-Stick fallback
 
 func _ready() -> void:
 	_setup_default_actions()
 
 
 func _setup_default_actions() -> void:
-	# Movement (WASD, Arrow Keys, Left Stick)
+	# Movement (Left Stick + Arrow Keys so keyboard D stays free for Shoot per NBA 2K14 PC!)
 	_ensure_action("move_left", [
-		_key(KEY_A),
 		_key(KEY_LEFT),
 		_joy_axis(JOY_AXIS_LEFT_X, -1.0),
 	], 0.18)
 
 	_ensure_action("move_right", [
-		_key(KEY_D),
 		_key(KEY_RIGHT),
 		_joy_axis(JOY_AXIS_LEFT_X, 1.0),
 	], 0.18)
 
 	_ensure_action("move_forward", [
-		_key(KEY_W),
 		_key(KEY_UP),
 		_joy_axis(JOY_AXIS_LEFT_Y, -1.0),
 	], 0.18)
 
 	_ensure_action("move_back", [
-		_key(KEY_S),
 		_key(KEY_DOWN),
 		_joy_axis(JOY_AXIS_LEFT_Y, 1.0),
 	], 0.18)
 
-	# Right Stick Pro-Stick (Xbox Right Stick + J/L/I/K keyboard fallback)
+	# Pro-Stick (Xbox/PS Right Stick + J/L/I/K keyboard fallback)
 	_ensure_action("rs_left", [
 		_joy_axis(JOY_AXIS_RIGHT_X, -1.0),
 		_key(KEY_J),
-	], 0.15)
+	], 0.14)
 
 	_ensure_action("rs_right", [
 		_joy_axis(JOY_AXIS_RIGHT_X, 1.0),
 		_key(KEY_L),
-	], 0.15)
+	], 0.14)
 
 	_ensure_action("rs_up", [
 		_joy_axis(JOY_AXIS_RIGHT_Y, -1.0),
 		_key(KEY_I),
-	], 0.15)
+	], 0.14)
 
 	_ensure_action("rs_down", [
 		_joy_axis(JOY_AXIS_RIGHT_Y, 1.0),
 		_key(KEY_K),
-	], 0.15)
+	], 0.14)
 
-	# Sprint (Shift, Xbox RT)
+	# Sprint / Turbo (Xbox RT / PS R2 / Keyboard Shift)
 	_ensure_action("sprint", [
 		_key(KEY_SHIFT),
 		_joy_axis(JOY_AXIS_TRIGGER_RIGHT, 1.0),
 	], 0.25)
 
-	# NBA 2K14 Shoot / Pump Fake (Space, Left Click, Xbox X ONLY — not A!)
+	# Isomotion / Protect Ball / Intense-D Modifier (Xbox LT / PS L2 / Keyboard Ctrl)
+	_ensure_action("modifier_lt", [
+		_key(KEY_CTRL),
+		_joy_axis(JOY_AXIS_TRIGGER_LEFT, 1.0),
+	], 0.25)
+
+	# Shoot / Pump Fake (Xbox X / PS Square / Keyboard D / Left Mouse)
 	_ensure_action("shoot", [
-		_key(KEY_SPACE),
+		_key(KEY_D),
 		_mouse(MOUSE_BUTTON_LEFT),
 		_joy_btn(JOY_BUTTON_X),
 	])
 
-	# NBA 2K14 Pass (F, Xbox A) — calls ball back in Phase 1 shootaround when empty-handed
+	# Pass (Xbox A / PS Cross / Keyboard Spacebar)
 	_ensure_action("pass_ball", [
-		_key(KEY_F),
+		_key(KEY_SPACE),
 		_joy_btn(JOY_BUTTON_A),
 	])
 
-	# Quick Crossover fallback (E, Right Click, RB)
-	_ensure_action("crossover", [
-		_key(KEY_E),
-		_mouse(MOUSE_BUTTON_RIGHT),
-		_joy_btn(JOY_BUTTON_RIGHT_SHOULDER),
+	# Bounce / Flashy Pass / Take Charge (Xbox B / PS Circle / Keyboard C)
+	_ensure_action("bounce_pass", [
+		_key(KEY_C),
+		_joy_btn(JOY_BUTTON_B),
 	])
 
-	# Call / Reset Ball to Hand (R, Xbox Y)
-	_ensure_action("reset_ball", [
-		_key(KEY_R),
+	# Post Up (Hold Xbox Y / PS Triangle / Keyboard E) — Defense: Block / Rebound
+	_ensure_action("post_up", [
+		_key(KEY_E),
 		_joy_btn(JOY_BUTTON_Y),
 	])
 
-	# Swap Signature Jumpshot Pack (Tab, Xbox LB)
-	_ensure_action("swap_jumpshot", [
-		_key(KEY_TAB),
+	# Call Screen / Double Team (Xbox LB / PS L1)
+	_ensure_action("call_screen", [
 		_joy_btn(JOY_BUTTON_LEFT_SHOULDER),
 	])
 
-	# Toggle Camera Angle: 2K / Broadcast (C, Xbox Back/View)
+	# Icon Pass / Icon Switch (Xbox RB / PS R1 / Keyboard Q)
+	_ensure_action("icon_pass", [
+		_key(KEY_Q),
+		_joy_btn(JOY_BUTTON_RIGHT_SHOULDER),
+	])
+
+	# Phase 1 Shootaround helpers:
+	# Swap Signature Jumpshot Pack (D-Pad Right/Left or Keyboard Tab)
+	_ensure_action("swap_jumpshot", [
+		_key(KEY_TAB),
+		_joy_btn(JOY_BUTTON_DPAD_RIGHT),
+		_joy_btn(JOY_BUTTON_DPAD_LEFT),
+	])
+
+	# Quick Reset / Call Ball (D-Pad Down or Keyboard R)
+	_ensure_action("reset_ball", [
+		_key(KEY_R),
+		_joy_btn(JOY_BUTTON_DPAD_DOWN),
+	])
+
+	# Toggle Camera Angle: 2K / Broadcast (D-Pad Up / Back-Select / Keyboard V)
 	_ensure_action("toggle_camera", [
-		_key(KEY_C),
+		_key(KEY_V),
+		_joy_btn(JOY_BUTTON_DPAD_UP),
 		_joy_btn(JOY_BUTTON_BACK),
 	])
 

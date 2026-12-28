@@ -7,19 +7,21 @@
 2. Unzip Godot to `E:\Godot\` (or anywhere you prefer) and launch it.
 3. Click **Import**, select `project.godot` in this folder, and press **F5** to play!
 
-## Controls (NBA 2K14 Xbox Controller & Keyboard/Mouse)
-| Action | Xbox Controller (2K14) | Keyboard / Mouse |
+## Controls (Official NBA 2K14 Xbox / PlayStation & PC Keyboard)
+| Action | Xbox / PlayStation | PC Keyboard |
 |---|---|---|
-| **Move** | Left Stick | `W A S D` / Arrow Keys |
-| **Sprint** | `RT` | `Shift` |
-| **Shoot (Hold & Release) / Pump Fake (Tap/Flick)** | `X` or **Right Stick ↓** | `Space` / Left Click / `K` |
-| **Driving Layup / Sprint Dunk (near rim)** | `X` or **Right Stick ↑ / ↓** | `Space` / Left Click |
-| **Crossover (Directional) / In & Out** | **Right Stick ← / →** | `J` / `L` (or `E` / Right Click) |
-| **Behind-the-Back Dribble** | **Right Stick ↙ / ↘ / ↑** | `I` |
-| **Pass (or Call Ball in Shootaround)** | `A` | `F` |
-| **Reset / Call Ball to Hand** | `Y` | `R` |
-| **Swap Signature Jumpshot Pack** | `LB` | `Tab` |
-| **Toggle Camera (2K / Broadcast)** | `Back` / `View` | `C` |
+| **Move Player** | Left Stick | Arrow Keys |
+| **Sprint / Turbo** | `RT` / `R2` | `Shift` |
+| **Protect Ball / Modifier** *(Def: Intense-D)* | `LT` / `L2` | `Ctrl` |
+| **Shoot (Hold) / Pump Fake (Tap)** | `X` / `Square` | `D` / Left Click |
+| **Pass** *(calls ball back in solo practice)* | `A` / `Cross` | `Spacebar` |
+| **Bounce / Flashy Pass** *(+ `LT`)* | `B` / `Circle` | `C` |
+| **Post Up (Hold)** *(Def: Block / Rebound)* | `Y` / `Triangle` | `E` |
+| **Pro-Stick Flick (Live Dribble)** | **RS ←/→** (Same=Hesi, Opp=Cross) • **RS ↑** (In & Out) • **RS ↓** (Behind-Back) • **`RT`+RS ↓** (Stepback Escape) | `J` / `L` / `I` / `K` |
+| **Pro-Stick Flick (Triple-Threat)** | **RS ←/→** (Jab Step) • **RS ↑/↓** (Pump Fake) | `J` / `L` / `I` / `K` |
+| **Pro-Stick Hold (Perimeter)** | **RS ↑** (Bank Shot) • **RS ↓** (Jumper / Stepback if moving or `RT`) • **RS ←/→** (Fadeaway) | Hold `I` / `K` / `J` / `L` |
+| **Pro-Stick Hold (Driving Near Rim)** | **RS ↑ / ↖ / ↗** (Straight / Left / Right Layup; + `RT` = Dunk!) | Hold `I` (+ `J`/`L`) |
+| **Swap Jumpshot Pack / Cam / Reset Ball** | **D-Pad ←/→** / **D-Pad ↑** / **D-Pad ↓** | `Tab` / `V` / `R` |
 | **Toggle Fullscreen** | — | `F11` / `Alt + Enter` |
 
 ## Project Structure

@@ -200,12 +200,12 @@ func _build_ui() -> void:
 	_hype_label.modulate.a = 0.0
 	center_box.add_child(_hype_label)
 
-	# 5. Bottom-left compact Xbox 2K14 Pro-Stick Controls Bar
-	var controls_panel := _make_panel(Vector2(18.0, -54.0), Vector2(1060.0, 38.0))
+	# 5. Bottom-left compact Official NBA 2K14 Pro-Stick Controls Bar
+	var controls_panel := _make_panel(Vector2(18.0, -54.0), Vector2(1180.0, 38.0))
 	controls_panel.anchor_top = 1.0
 	controls_panel.anchor_bottom = 1.0
 	controls_panel.offset_left = 18.0
-	controls_panel.offset_right = 1078.0
+	controls_panel.offset_right = 1198.0
 	controls_panel.offset_top = -54.0
 	controls_panel.offset_bottom = -16.0
 	root.add_child(controls_panel)
@@ -213,8 +213,8 @@ func _build_ui() -> void:
 	var controls_lbl := Label.new()
 	controls_lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
 	controls_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	controls_lbl.text = "LS: Move  •  RT: Sprint  •  X / RS↓ Hold: Shoot (Tap/Flick: Fake)  •  RS←/→: Crossover  •  RS↙/↘/↑: Behind-Back  •  A: Pass  •  Y: Ball  •  LB: Shot Pack  •  F11: Fullscreen"
-	controls_lbl.add_theme_font_size_override("font_size", 12)
+	controls_lbl.text = "LS: Move • RT: Turbo • LT: Protect • X: Shoot(Tap:Fake) • RS Flick: Dribble/Jab • RS Hold: Bank(↑) Jumper/Stepback(↓) Fade(←/→) Layup/Dunk(Rim ↑/↖/↗) • Y: Post Up • A: Pass • D-Pad: Shot/Cam/Ball"
+	controls_lbl.add_theme_font_size_override("font_size", 11)
 	controls_lbl.add_theme_color_override("font_color", Color(0.88, 0.91, 0.96))
 	controls_panel.add_child(controls_lbl)
 
