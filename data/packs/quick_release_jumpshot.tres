@@ -4,14 +4,22 @@
 
 [resource]
 script = ExtResource("1_js")
-display_name = "Quick-Trigger Sniper"
-description = "Fast one-motion release built for pull-up threes."
+display_name = "Quick-Trigger 98"
+description = "Lightning one-motion Curry-style brow flick off a quick compact Base 98."
 gather_time = 0.11
 peak_release_time = 0.43
 max_hold_time = 0.72
-green_window_ms = 36.0
-good_window_ms = 98.0
-jump_height = 0.44
-arc_clearance_above_rim = 1.65
-ball_release_offset = Vector3(0.12, 2.24, -0.26)
-backspin_rad_sec = 18.0
+green_window_ms = 38.0
+good_window_ms = 105.0
+jump_height = 0.40
+arc_clearance_above_rim = 1.68
+ball_release_offset = Vector3(0.12, 2.20, -0.24)
+backspin_rad_sec = 19.5
+base_name = "Base 98 (Quick)"
+gather_dip_depth = 0.11
+sweep_sway_kick = 0.22
+hop_gather = false
+release_name = "Quick Brow Flick"
+set_point_shoulder_x = 1.46
+elbow_tuck = 1.52
+followthrough_hold = 0.30

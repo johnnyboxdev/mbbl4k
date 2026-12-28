@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="JumpShotData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://data/resources/jump_shot_data.gd" id="1_js"]
+
+[resource]
+script = ExtResource("1_js")
+display_name = "Big Fundamental"
+description = "Compact set-shot Tim Duncan base with ultra-forgiving glass-kiss high push release."
+gather_time = 0.17
+peak_release_time = 0.59
+max_hold_time = 0.92
+green_window_ms = 50.0
+good_window_ms = 135.0
+jump_height = 0.34
+arc_clearance_above_rim = 1.42
+ball_release_offset = Vector3(0.15, 2.34, -0.20)
+backspin_rad_sec = 13.5
+base_name = "Fundamental Set Base"
+gather_dip_depth = 0.12
+sweep_sway_kick = 0.05
+hop_gather = false
+release_name = "High Glass Push"
+set_point_shoulder_x = 1.82
+elbow_tuck = 1.34
+followthrough_hold = 0.44

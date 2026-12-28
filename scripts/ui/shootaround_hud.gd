@@ -150,7 +150,7 @@ func update_stats(stats: ShootaroundStats) -> void:
 func update_jumpshot_pack(pack: JumpShotData) -> void:
 	if _pack_label == null or pack == null:
 		return
-	_pack_label.text = "JUMPSHOT: %s  (Peak %.2fs)" % [pack.display_name, pack.peak_release_time]
+	_pack_label.text = "JUMPSHOT: %s  (%s / %s)" % [pack.display_name, pack.base_name, pack.release_name]
 
 
 func update_camera_mode(mode_name: String) -> void:

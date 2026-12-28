@@ -1,11 +1,14 @@
 class_name JumpShotData
 extends Resource
-## Modular signature jump-shot package (.tres).
-## Designed so future Blender/mocap shooting forms plug straight in with custom timing & release height.
+## Modular NBA 2K14-style split Base + Release signature jump-shot package (.tres).
+## Separates Lower-Body Base (footwork, dip depth, jump elevation, sweep-and-sway) from
+## Upper-Body Release (set-point height, elbow tuck, release cue, gooseneck hold) so every
+## signature jumper feels and looks unmistakably distinct.
 
 @export var display_name: String = "Classic Pinoy J"
 @export var description: String = "Balanced high-arc jumper with smooth gather."
 
+@export_group("Timing & Arc")
 ## Time from pressing shoot until jump launch begins (seconds).
 @export_range(0.08, 0.45, 0.01) var gather_time: float = 0.16
 
@@ -32,3 +35,21 @@ extends Resource
 
 ## Backspin speed applied to the basketball on release (radians/sec).
 @export_range(6.0, 24.0, 0.5) var backspin_rad_sec: float = 15.0
+
+@export_group("2K14 Lower-Body Base")
+@export var base_name: String = "Base 38 (Balanced)"
+## How deeply the hips/knees dip during gather load (meters).
+@export_range(0.08, 0.24, 0.01) var gather_dip_depth: float = 0.16
+## Mid-air sweep-and-sway forward foot kick & upper torso counter-relax (radians).
+@export_range(0.0, 0.35, 0.01) var sweep_sway_kick: float = 0.14
+## True = crisp 2-foot hop gather; False = smooth 1-2 step rhythm gather.
+@export var hop_gather: bool = true
+
+@export_group("2K14 Upper-Body Release")
+@export var release_name: String = "Release 27 (Classic)"
+## Shoulder lift angle at set-point peak (radians: ~1.45 quick brow, ~1.65 textbook, ~1.92 Kobe high-point).
+@export_range(1.30, 2.05, 0.02) var set_point_shoulder_x: float = 1.64
+## Elbow flexion at set-point (radians: ~1.50 tight L, ~1.26 high overhead).
+@export_range(1.10, 1.65, 0.02) var elbow_tuck: float = 1.48
+## Follow-through gooseneck hold duration after release (seconds).
+@export_range(0.22, 0.58, 0.02) var followthrough_hold: float = 0.36

@@ -5,13 +5,21 @@
 [resource]
 script = ExtResource("1_js")
 display_name = "Classic Pinoy J"
-description = "Smooth high-arc barangay jumper with forgiving green window."
+description = "Balanced high-arc Barangay jumper with crisp hop gather & textbook gooseneck."
 gather_time = 0.16
 peak_release_time = 0.56
 max_hold_time = 0.88
-green_window_ms = 58.0
-good_window_ms = 145.0
-jump_height = 0.52
+green_window_ms = 44.0
+good_window_ms = 120.0
+jump_height = 0.54
 arc_clearance_above_rim = 1.50
 ball_release_offset = Vector3(0.14, 2.28, -0.22)
-backspin_rad_sec = 15.0
+backspin_rad_sec = 16.0
+base_name = "Base 38 (Hop Gather)"
+gather_dip_depth = 0.16
+sweep_sway_kick = 0.14
+hop_gather = true
+release_name = "Release 27 (Classic)"
+set_point_shoulder_x = 1.64
+elbow_tuck = 1.48
+followthrough_hold = 0.38

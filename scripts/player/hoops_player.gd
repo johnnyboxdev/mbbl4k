@@ -50,6 +50,14 @@ enum PlayerState {
 	DUNK_DRIVE,
 }
 
+enum FinishStyle {
+	FINGER_ROLL,
+	SCOOP_LAYUP,
+	TWO_HAND_TOMAHAWK,
+	ONE_HAND_TOMAHAWK,
+	WINDMILL_SLAM,
+}
+
 const WALK_SPEED: float = 4.95
 const SPRINT_SPEED: float = 7.25
 const POST_SPEED: float = 2.65
@@ -80,7 +88,7 @@ var _is_triple_threat: bool = true
 var _is_posting_up: bool = false
 var _is_protecting_ball: bool = false
 
-# Dribble & Pro-Stick Flick-vs-Hold Buffer
+# Dribble & Pro-Stick Flick-vs-Hold Buffer + 2K14 IsoMotion Branching
 var _dribble_phase: float = 0.0
 var _prev_dribble_phase: float = 0.0
 var _move_timer: float = 0.0
@@ -88,6 +96,18 @@ var _move_duration: float = 0.24
 var _move_from_hand: float = 1.0
 var _move_burst_vel: Vector3 = Vector3.ZERO
 var _jab_side: float = 1.0
+var _combo_chain_count: int = 0
+var _combo_decay_timer: float = 0.0
+
+# 2K14 Locomotion Juice: Hard Plant Stops, First-Step Launch, Turn Banking, Landing Squash
+var _prev_yaw: float = 0.0
+var _turn_bank: float = 0.0
+var _plant_timer: float = 0.0
+var _plant_side: float = 1.0
+var _launch_timer: float = 0.0
+var _was_moving: bool = false
+var _landing_squash: float = 0.0
+var _last_shot_green: bool = false
 
 var _rs_armed: bool = true
 var _rs_pending: bool = false
@@ -106,12 +126,16 @@ var _jump_offset_y: float = 0.0
 var _followthrough_timer: float = 0.0
 var _pump_fake_timer: float = 0.0
 
+# 3-Phase 1-2 Gather + Rim-Warped Drive Finish state
 var _drive_elapsed: float = 0.0
-var _drive_duration: float = 0.52
+var _drive_duration: float = 0.68
 var _drive_start_pos: Vector3 = Vector3.ZERO
+var _drive_takeoff_pos: Vector3 = Vector3.ZERO
 var _drive_target_pos: Vector3 = Vector3.ZERO
 var _drive_ball_released: bool = false
+var _drive_landed_triggered: bool = false
 var _drive_finish_hand: int = 0 ## -1 = Left hand, 0 = Two-hand/Straight, +1 = Right hand
+var _drive_finish_style: FinishStyle = FinishStyle.FINGER_ROLL
 
 # Modular 18-joint athletic rig (swap _rig with Blender .glb Skeleton3D in Phase 3!)
 var _rig: HoopsCharacterRig
@@ -129,6 +153,8 @@ func _ready() -> void:
 	if jumpshot_packs.is_empty():
 		jumpshot_packs.append(load("res://data/packs/default_jumpshot.tres") as JumpShotData)
 		jumpshot_packs.append(load("res://data/packs/quick_release_jumpshot.tres") as JumpShotData)
+		jumpshot_packs.append(load("res://data/packs/mamba_jumpshot.tres") as JumpShotData)
+		jumpshot_packs.append(load("res://data/packs/fundamental_jumpshot.tres") as JumpShotData)
 	collision_layer = 1 << 1 # Layer 2: Player
 	collision_mask = 1 # Layer 1: CourtFloor & walls
 	_build_collider_and_procedural_rig()
@@ -195,12 +221,23 @@ func _physics_process(delta: float) -> void:
 	if court_ref == null or ball_ref == null:
 		return
 
+	# Decay 2K14 locomotion & impact juice timers smoothly
+	_plant_timer = maxf(_plant_timer - delta, 0.0)
+	_launch_timer = maxf(_launch_timer - delta, 0.0)
+	_landing_squash = maxf(_landing_squash - delta * 4.8, 0.0)
+	if _combo_decay_timer > 0.0:
+		_combo_decay_timer -= delta
+		if _combo_decay_timer <= 0.0:
+			_combo_chain_count = 0
+
 	var rs_vec: Vector2 = _get_right_stick_vec()
 	if rs_vec.length() < RS_RESET_MAG and not _rs_pending:
 		_rs_armed = true
 
 	_is_posting_up = has_ball and Input.is_action_pressed("post_up") and state == PlayerState.FREE_MOVE
 	_is_protecting_ball = has_ball and Input.is_action_pressed("modifier_lt") and state == PlayerState.FREE_MOVE
+
+	var yaw_before: float = rotation.y
 
 	match state:
 		PlayerState.FREE_MOVE:
@@ -220,6 +257,13 @@ func _physics_process(delta: float) -> void:
 		PlayerState.DUNK_DRIVE:
 			_tick_drive_finish(delta, true)
 
+	# Compute smooth velocity turn-banking angle for realistic lean into sharp cuts!
+	var yaw_delta: float = wrapf(rotation.y - yaw_before, -PI, PI) / maxf(delta, 0.001)
+	var spd: float = Vector2(velocity.x, velocity.z).length()
+	var target_bank: float = clampf(-yaw_delta * 0.032 * clampf(spd / 4.5, 0.0, 1.2), -0.26, 0.26)
+	_turn_bank = lerpf(_turn_bank, target_bank, minf(delta * 10.0, 1.0))
+	_prev_yaw = rotation.y
+
 	_check_auto_rebound_pickup()
 	_update_procedural_rig(delta)
 	_update_controlled_ball(delta)
@@ -228,6 +272,25 @@ func _physics_process(delta: float) -> void:
 func _tick_free_move(delta: float, rs_vec: Vector2) -> void:
 	var move_dir: Vector3 = _get_camera_relative_move_dir()
 	var is_sprinting: bool = Input.is_action_pressed("sprint") and move_dir.length() > 0.1 and not _is_posting_up
+	var prev_vel_flat := Vector3(velocity.x, 0.0, velocity.z)
+	var prev_speed: float = prev_vel_flat.length()
+
+	# Detect 2K14 Hard Outside-Foot Plant Stop (sharp cut reversal or sudden hard brake!)
+	if prev_speed > 2.85 and not _is_posting_up:
+		if move_dir.length() > 0.2:
+			var vel_dot: float = prev_vel_flat.normalized().dot(move_dir.normalized())
+			if vel_dot < -0.20 and _plant_timer <= 0.02:
+				_plant_timer = 0.20
+				var cross_y: float = prev_vel_flat.normalized().cross(move_dir.normalized()).y
+				_plant_side = 1.0 if cross_y >= 0.0 else -1.0
+		elif _plant_timer <= 0.02 and prev_speed > 4.2:
+			_plant_timer = 0.18
+			_plant_side = dribble_hand
+
+	# Detect Explosive First-Step Launch (stationary -> sprint burst!)
+	if not _was_moving and move_dir.length() > 0.35 and is_sprinting:
+		_launch_timer = 0.24
+	_was_moving = move_dir.length() > 0.25
 
 	var base_speed: float = WALK_SPEED
 	if _is_posting_up:
@@ -239,6 +302,8 @@ func _tick_free_move(delta: float, rs_vec: Vector2) -> void:
 
 	var target_vel: Vector3 = move_dir * (base_speed * dribble_package.speed_multiplier)
 	var accel_rate: float = ACCEL if move_dir.length() > 0.05 else DECEL
+	if _plant_timer > 0.0:
+		accel_rate *= 1.35 # Snappy hard plant grip on the court!
 	velocity.x = move_toward(velocity.x, target_vel.x, accel_rate * delta)
 	velocity.z = move_toward(velocity.z, target_vel.z, accel_rate * delta)
 	velocity.y = 0.0
@@ -252,6 +317,9 @@ func _tick_free_move(delta: float, rs_vec: Vector2) -> void:
 	if _is_posting_up:
 		# Classic 2K Post Up: back turned toward the basket!
 		_face_away_from_hoop(delta * 10.0)
+	elif _is_protecting_ball and has_ball:
+		# Protect-ball Isomotion: stay squared toward hoop so player uses 8-way strafe & backpedal!
+		_face_hoop(delta * 10.5)
 	elif horiz_speed > 0.25:
 		var target_yaw: float = atan2(-velocity.x, -velocity.z)
 		rotation.y = lerp_angle(rotation.y, target_yaw, minf(delta * 13.0, 1.0))
@@ -547,13 +615,15 @@ func _tick_dribble_move(delta: float, rs_vec: Vector2) -> void:
 	var move_dir: Vector3 = _get_camera_relative_move_dir()
 	var is_sprinting: bool = Input.is_action_pressed("sprint")
 
+	# 2K14 IsoMotion: chained branch combos get a crisp +12% burst boost!
+	var combo_mult: float = 1.0 + minf(float(_combo_chain_count), 3.0) * 0.05
 	var blended_vel: Vector3
 	if state == PlayerState.STEPBACK_DRIBBLE:
 		# Crisp hop-back deceleration so you land squared up behind the 3PT arc!
-		blended_vel = _move_burst_vel.lerp(Vector3.ZERO, ease(t, 1.4))
-		_jump_offset_y = sin(t * PI) * 0.14
+		blended_vel = (_move_burst_vel * combo_mult).lerp(Vector3.ZERO, ease(t, 1.4))
+		_jump_offset_y = sin(t * PI) * 0.15
 	else:
-		blended_vel = _move_burst_vel.lerp(move_dir * SPRINT_SPEED, t * 0.62)
+		blended_vel = (_move_burst_vel * combo_mult).lerp(move_dir * SPRINT_SPEED, t * 0.62)
 		_jump_offset_y = 0.0
 
 	velocity.x = blended_vel.x
@@ -567,18 +637,28 @@ func _tick_dribble_move(delta: float, rs_vec: Vector2) -> void:
 	elif Vector2(velocity.x, velocity.z).length() > 0.2:
 		rotation.y = lerp_angle(rotation.y, atan2(-velocity.x, -velocity.z), minf(delta * 15.0, 1.0))
 
-	# Smooth combo chaining & pull-up shooting out of dribble moves!
-	if t >= 0.55:
+	# 2K14 3-Phase Branch Window: opens right after ball slams the floor (t >= 0.42)!
+	var branch_open_t: float = 0.48 if (state == PlayerState.BEHIND_THE_BACK or state == PlayerState.STEPBACK_DRIBBLE) else 0.42
+	if t >= branch_open_t:
 		if Input.is_action_just_pressed("shoot"):
 			_jump_offset_y = 0.0
 			_initiate_button_shot(is_sprinting, move_dir)
 			return
+		var prev_state: PlayerState = state
 		if _process_pro_stick(delta, rs_vec, is_sprinting, move_dir):
 			_jump_offset_y = 0.0
+			if state != prev_state and state != PlayerState.JUMP_SHOT_GATHER and state != PlayerState.LAYUP_DRIVE and state != PlayerState.DUNK_DRIVE:
+				_combo_chain_count = mini(_combo_chain_count + 1, 5)
+				_combo_decay_timer = 1.15
+				if _combo_chain_count >= 2:
+					move_triggered.emit("ISOMOTION COMBO x%d!" % (_combo_chain_count + 1))
 			return
 
 	if t >= 1.0:
+		if state == PlayerState.STEPBACK_DRIBBLE:
+			_landing_squash = maxf(_landing_squash, 0.55)
 		_jump_offset_y = 0.0
+		_combo_decay_timer = 0.85
 		state = PlayerState.FREE_MOVE
 
 
@@ -687,6 +767,7 @@ func _release_jump_shot(js: JumpShotData) -> void:
 	shot_meter_changed.emit(false, 0.0, 0.65, 0.05, plan.is_three)
 	shot_released.emit(plan)
 
+	_last_shot_green = plan.is_green
 	if plan.is_green and _sfx_player != null and _sfx_green != null:
 		_sfx_player.stream = _sfx_green
 		_sfx_player.volume_db = -4.0
@@ -694,12 +775,17 @@ func _release_jump_shot(js: JumpShotData) -> void:
 		_sfx_player.play()
 
 	state = PlayerState.JUMP_SHOT_FOLLOWTHROUGH
-	_followthrough_timer = 0.34
+	# Iconic 2K14 Green-release gooseneck hold lingers slightly longer!
+	_followthrough_timer = js.followthrough_hold + (0.14 if plan.is_green else 0.0)
 
 
 func _tick_jump_shot_followthrough(delta: float) -> void:
 	_followthrough_timer -= delta
-	_jump_offset_y = move_toward(_jump_offset_y, 0.0, 3.6 * delta)
+	var was_airborne: bool = _jump_offset_y > 0.04
+	_jump_offset_y = move_toward(_jump_offset_y, 0.0, 3.8 * delta)
+	if was_airborne and _jump_offset_y <= 0.04:
+		_landing_squash = maxf(_landing_squash, 0.72)
+
 	velocity.x = move_toward(velocity.x, 0.0, DECEL * delta)
 	velocity.z = move_toward(velocity.z, 0.0, DECEL * delta)
 	move_and_slide()
@@ -717,19 +803,34 @@ func _start_drive_finish(is_dunk: bool, rim: Vector3, finish_hand: int = 0) -> v
 	_is_triple_threat = false
 	_is_posting_up = false
 	_drive_elapsed = 0.0
-	_drive_duration = 0.56 if is_dunk else 0.52
+	_drive_duration = 0.70 if is_dunk else 0.64
 	_drive_ball_released = false
+	_drive_landed_triggered = false
 	_drive_finish_hand = finish_hand
 	_drive_start_pos = global_position
+
+	# Pick authentic 2K14 finish style based on hand choice & approach speed!
+	var entry_speed: float = Vector2(velocity.x, velocity.z).length()
+	if is_dunk:
+		if entry_speed >= 5.8 and finish_hand == 0:
+			_drive_finish_style = FinishStyle.WINDMILL_SLAM
+		elif finish_hand == 0:
+			_drive_finish_style = FinishStyle.TWO_HAND_TOMAHAWK
+		else:
+			_drive_finish_style = FinishStyle.ONE_HAND_TOMAHAWK
+	else:
+		_drive_finish_style = FinishStyle.FINGER_ROLL if finish_hand == 0 else FinishStyle.SCOOP_LAYUP
 
 	var to_rim: Vector3 = Vector3(rim.x - global_position.x, 0.0, rim.z - global_position.z)
 	var dir: Vector3 = to_rim.normalized() if to_rim.length() > 0.05 else Vector3(0.0, 0.0, -1.0)
 	var right_vec: Vector3 = dir.cross(Vector3.UP).normalized()
 
-	# Swing slightly to the chosen finishing hand side (left-hand / right-hand layup or dunk!).
-	var side_offset: Vector3 = right_vec * (float(finish_hand) * (0.34 if not is_dunk else 0.20))
-	var landing_offset: float = 0.42 if is_dunk else 0.82
+	# 2K14 Motion Warping:
+	# Step 1-2 gather carries the player smoothly to the takeoff spot, then aerial flight warps directly to the rim!
+	var side_offset: Vector3 = right_vec * (float(finish_hand) * (0.36 if not is_dunk else 0.18))
+	var landing_offset: float = 0.36 if is_dunk else 0.78
 	_drive_target_pos = Vector3(rim.x, 0.0, rim.z) - dir * landing_offset + side_offset
+	_drive_takeoff_pos = _drive_start_pos.lerp(_drive_target_pos, 0.42)
 	rotation.y = atan2(-dir.x, -dir.z)
 	velocity = Vector3.ZERO
 
@@ -739,23 +840,47 @@ func _tick_drive_finish(delta: float, is_dunk: bool) -> void:
 	var t: float = clampf(_drive_elapsed / _drive_duration, 0.0, 1.0)
 	var rim: Vector3 = court_ref.get_rim_position()
 
-	global_position = _drive_start_pos.lerp(_drive_target_pos, ease(t, -1.6))
+	# 3-Phase NBA 2K14 Drive Motion:
+	# 0.00 -> 0.32 : 1-2 Gather Footwork on court floor
+	# 0.32 -> 0.80 : Rim-Warped Aerial Flight (hand locks right onto rim apex!)
+	# 0.80 -> 1.00 : Athletic Rim Touchdown & Knee Squash Absorption
+	var takeoff_t: float = 0.32
+	var land_t: float = 0.80
+
+	if t < takeoff_t:
+		var g_t: float = t / takeoff_t
+		global_position = _drive_start_pos.lerp(_drive_takeoff_pos, ease(g_t, 0.85))
+		_jump_offset_y = 0.0
+	elif t < land_t:
+		var air_t: float = (t - takeoff_t) / (land_t - takeoff_t)
+		global_position = _drive_takeoff_pos.lerp(_drive_target_pos, ease(air_t, -1.35))
+		var peak_jump: float = 1.24 if is_dunk else 0.82
+		if _drive_finish_style == FinishStyle.WINDMILL_SLAM:
+			peak_jump = 1.32
+		_jump_offset_y = sin(air_t * PI) * peak_jump
+	else:
+		global_position = _drive_target_pos
+		_jump_offset_y = 0.0
+		if not _drive_landed_triggered:
+			_drive_landed_triggered = true
+			_landing_squash = 1.0 if is_dunk else 0.75
+
 	global_position.y = 0.0
-	var peak_jump: float = 1.18 if is_dunk else 0.80
-	_jump_offset_y = sin(t * PI) * peak_jump
 	_face_hoop(delta * 20.0)
 
-	var release_t: float = 0.56 if is_dunk else 0.48
+	var release_t: float = 0.62 if is_dunk else 0.58
 	if not _drive_ball_released and t >= release_t:
 		_drive_ball_released = true
 		has_ball = false
 
 		if is_dunk:
-			var dunk_label: String = "TWO-HAND DUNK!"
-			if _drive_finish_hand < 0:
-				dunk_label = "LEFT-HAND DUNK!"
+			var dunk_label: String = "TWO-HAND TOMAHAWK!"
+			if _drive_finish_style == FinishStyle.WINDMILL_SLAM:
+				dunk_label = "WINDMILL SLAM!"
+			elif _drive_finish_hand < 0:
+				dunk_label = "LEFT-HAND TOMAHAWK!"
 			elif _drive_finish_hand > 0:
-				dunk_label = "RIGHT-HAND DUNK!"
+				dunk_label = "RIGHT-HAND TOMAHAWK!"
 
 			var plan := ShotSolver.ShotPlan.new()
 			plan.shot_kind = ShotSolver.ShotKind.DUNK
@@ -779,18 +904,18 @@ func _tick_drive_finish(delta: float, is_dunk: bool) -> void:
 			shot_released.emit(plan)
 			dunk_slammed.emit()
 		else:
-			var layup_label: String = "LAYUP"
+			var layup_label: String = "FINGER ROLL"
 			if _drive_finish_hand < 0:
-				layup_label = "LEFT-HAND LAYUP"
+				layup_label = "LEFT SCOOP LAYUP"
 			elif _drive_finish_hand > 0:
-				layup_label = "RIGHT-HAND LAYUP"
+				layup_label = "RIGHT SCOOP LAYUP"
 
 			var release_pos: Vector3 = ball_ref.global_position if ball_ref != null else (global_position + Vector3(0.0, _jump_offset_y + 2.18, 0.0))
 			release_pos.y = maxf(release_pos.y, global_position.y + _jump_offset_y + 1.95)
 			var layup_plan: ShotSolver.ShotPlan = ShotSolver.build_layup_plan(
 				release_pos,
 				court_ref.court_data,
-				0.88,
+				0.90,
 				layup_label,
 				_gravity
 			)
@@ -888,7 +1013,13 @@ func _update_controlled_ball(delta: float) -> void:
 			ball_ref.set_controlled_transform(two_hand.lerp(shoot_palm, ease(lift_t, 0.7)))
 
 		PlayerState.LAYUP_DRIVE, PlayerState.DUNK_DRIVE:
-			if _drive_finish_hand < 0:
+			var drive_t: float = clampf(_drive_elapsed / maxf(_drive_duration, 0.1), 0.0, 1.0)
+			if drive_t < 0.32:
+				# Secure 2-hand ball tuck during 1-2 gather steps!
+				ball_ref.set_controlled_transform(_rig.get_two_hand_ball_world_pos())
+			elif _drive_finish_style == FinishStyle.WINDMILL_SLAM:
+				ball_ref.set_controlled_transform(_rig.get_right_hand_world_pos() + Vector3(0.0, 0.04, 0.0))
+			elif _drive_finish_hand < 0:
 				ball_ref.set_controlled_transform(_rig.get_left_hand_world_pos() + Vector3(0.0, 0.06, 0.0))
 			elif _drive_finish_hand > 0:
 				ball_ref.set_controlled_transform(_rig.get_right_hand_world_pos() + Vector3(0.0, 0.06, 0.0))
@@ -905,8 +1036,22 @@ func _update_procedural_rig(delta: float) -> void:
 		var ring_col: Color = Color(1.0, 0.80, 0.16, 0.85) if is_three else Color(0.24, 0.84, 1.0, 0.65)
 		if _is_posting_up:
 			ring_col = Color(0.96, 0.34, 0.22, 0.85)
+		elif _combo_chain_count >= 1:
+			ring_col = Color(0.28, 1.0, 0.56, 0.90) # IsoMotion chain glow!
 		_foot_ring_mat.albedo_color = ring_col
 		_foot_ring_mat.emission = Color(ring_col.r, ring_col.g, ring_col.b)
+
+	# Compute character-local 8-way velocity (x = right strafe, y = forward) & hoop LookAt yaw!
+	var inv_basis: Basis = global_transform.basis.inverse()
+	var local_v3: Vector3 = inv_basis * Vector3(velocity.x, 0.0, velocity.z)
+	var local_vel := Vector2(local_v3.x, -local_v3.z)
+
+	var hoop_local_yaw: float = 0.0
+	if court_ref != null:
+		var rim: Vector3 = court_ref.get_rim_position()
+		var to_rim_local: Vector3 = inv_basis * Vector3(rim.x - global_position.x, 0.0, rim.z - global_position.z)
+		if to_rim_local.length_squared() > 0.04:
+			hoop_local_yaw = clampf(atan2(-to_rim_local.x, -to_rim_local.z), -0.58, 0.58)
 
 	var js: JumpShotData = get_active_jumpshot()
 	var move_denom: float = JAB_STEP_DURATION if state == PlayerState.JAB_STEP else maxf(_move_duration, 0.1)
@@ -914,6 +1059,13 @@ func _update_procedural_rig(delta: float) -> void:
 		"state": state,
 		"has_ball": has_ball,
 		"horiz_speed": Vector2(velocity.x, velocity.z).length(),
+		"local_vel": local_vel,
+		"bank_roll": _turn_bank,
+		"plant_t": clampf(_plant_timer / 0.20, 0.0, 1.0),
+		"plant_side": _plant_side,
+		"launch_t": clampf(_launch_timer / 0.24, 0.0, 1.0),
+		"landing_squash": _landing_squash,
+		"hoop_local_yaw": hoop_local_yaw,
 		"dribble_hand": dribble_hand,
 		"dribble_phase": _dribble_phase,
 		"is_triple_threat": _is_triple_threat,
@@ -925,8 +1077,11 @@ func _update_procedural_rig(delta: float) -> void:
 		"shot_lift_t": clampf(_shot_hold_time / maxf(js.peak_release_time, 0.2), 0.0, 1.0),
 		"shot_kind": _active_shot_kind,
 		"fade_lean": _fade_lean_side,
+		"jumpshot": js,
+		"last_shot_green": _last_shot_green,
 		"drive_t": clampf(_drive_elapsed / maxf(_drive_duration, 0.1), 0.0, 1.0),
 		"finish_hand": _drive_finish_hand,
+		"finish_style": _drive_finish_style,
 		"jump_y": _jump_offset_y,
 	}
 	_rig.update_pose(delta, anim_state)

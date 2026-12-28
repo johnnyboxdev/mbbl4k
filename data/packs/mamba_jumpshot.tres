@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="JumpShotData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://data/resources/jump_shot_data.gd" id="1_js"]
+
+[resource]
+script = ExtResource("1_js")
+display_name = "Mamba High-Release"
+description = "Explosive vertical elevation with Kobe/MJ overhead high-point release & deep sweep-and-sway."
+gather_time = 0.18
+peak_release_time = 0.62
+max_hold_time = 0.94
+green_window_ms = 42.0
+good_window_ms = 115.0
+jump_height = 0.68
+arc_clearance_above_rim = 1.38
+ball_release_offset = Vector3(0.14, 2.40, -0.18)
+backspin_rad_sec = 17.0
+base_name = "Mamba Elevate Base"
+gather_dip_depth = 0.21
+sweep_sway_kick = 0.28
+hop_gather = true
+release_name = "Overhead High-Point"
+set_point_shoulder_x = 1.92
+elbow_tuck = 1.28
+followthrough_hold = 0.46

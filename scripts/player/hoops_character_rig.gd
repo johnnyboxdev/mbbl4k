@@ -79,6 +79,13 @@ func update_pose(delta: float, anim: Dictionary) -> void:
 	var has_ball: bool = bool(anim.get("has_ball", true))
 	var horiz_speed: float = float(anim.get("horiz_speed", 0.0))
 	var sprint_ratio: float = clampf(horiz_speed / 7.25, 0.0, 1.0)
+	var local_vel: Vector2 = anim.get("local_vel", Vector2(0.0, horiz_speed))
+	var bank_roll: float = float(anim.get("bank_roll", 0.0))
+	var plant_t: float = float(anim.get("plant_t", 0.0))
+	var plant_side: float = float(anim.get("plant_side", 1.0))
+	var launch_t: float = float(anim.get("launch_t", 0.0))
+	var landing_squash: float = float(anim.get("landing_squash", 0.0))
+	var hoop_local_yaw: float = float(anim.get("hoop_local_yaw", 0.0))
 	var dribble_hand: float = float(anim.get("dribble_hand", 1.0))
 	var dribble_phase: float = float(anim.get("dribble_phase", 0.0))
 	var is_triple_threat: bool = bool(anim.get("is_triple_threat", false))
@@ -90,19 +97,22 @@ func update_pose(delta: float, anim: Dictionary) -> void:
 	var shot_lift_t: float = float(anim.get("shot_lift_t", 0.0))
 	var shot_kind: int = int(anim.get("shot_kind", 0))
 	var fade_lean: float = float(anim.get("fade_lean", 0.0))
+	var js: JumpShotData = anim.get("jumpshot", null) as JumpShotData
+	var last_shot_green: bool = bool(anim.get("last_shot_green", false))
 	var drive_t: float = float(anim.get("drive_t", 0.0))
 	var finish_hand: int = int(anim.get("finish_hand", 0))
+	var finish_style: int = int(anim.get("finish_style", 0))
 	var jump_y: float = float(anim.get("jump_y", 0.0))
 
-	# Advance athletic run cycle smoothly when moving on the court.
+	# Advance directional 8-way cycle smoothly when moving on the court (reverses on backpedal!).
 	if horiz_speed > 0.22 and state == HoopsPlayer.PlayerState.FREE_MOVE:
-		var cycle_speed: float = lerpf(6.5, 13.8, sprint_ratio)
-		_walk_cycle = fposmod(_walk_cycle + delta * cycle_speed, TAU)
+		var cycle_speed: float = lerpf(6.8, 14.2, sprint_ratio)
+		var dir_sign: float = -1.0 if (local_vel.y < -0.45 and absf(local_vel.y) >= absf(local_vel.x)) else 1.0
+		_walk_cycle = fposmod(_walk_cycle + delta * cycle_speed * dir_sign, TAU)
 	else:
-		# Smoothly return cycle toward neutral stance.
 		_walk_cycle = lerp_angle(_walk_cycle, 0.0, minf(delta * 9.0, 1.0))
 
-	# Target joint transforms (default: athletic ready stance with slight knee bend!)
+	# Target joint transforms (default: athletic basketball ready stance)
 	var pelvis_y: float = PELVIS_STAND_Y - 0.04
 	var pelvis_rot := Vector3.ZERO
 	var spine_low_rot := Vector3(-0.08, 0.0, 0.0)
@@ -125,47 +135,88 @@ func update_pose(delta: float, anim: Dictionary) -> void:
 	var r_el_rot := Vector3(0.65, 0.0, 0.0)
 	var r_wr_rot := Vector3(0.0, 0.0, 0.0)
 
-	var blend_speed: float = 16.0
+	# Split Upper/Lower Body Blend Speeds (2K14 masked blending feel!)
+	var lower_blend_speed: float = 17.5
+	var upper_blend_speed: float = 15.5
 
 	match state:
 		HoopsPlayer.PlayerState.FREE_MOVE:
 			if horiz_speed > 0.22:
-				# Realistic athletic basketball run cycle with true knee flexion & hip bob!
-				var stride_amp: float = lerpf(0.32, 0.88, sprint_ratio)
+				var abs_lat: float = absf(local_vel.x)
+				var abs_fwd: float = absf(local_vel.y)
+				var strafe_weight: float = clampf((abs_lat - abs_fwd * 0.65) / maxf(horiz_speed, 0.5), 0.0, 1.0)
+				var is_backpedal: bool = local_vel.y < -0.45 and strafe_weight < 0.45
+
 				var s_l: float = sin(_walk_cycle)
 				var s_r: float = sin(_walk_cycle + PI)
 				var lift_l: float = maxf(cos(_walk_cycle), 0.0)
 				var lift_r: float = maxf(cos(_walk_cycle + PI), 0.0)
 
-				pelvis_y = PELVIS_STAND_Y - 0.06 - sprint_ratio * 0.05 + absf(sin(_walk_cycle)) * (0.035 + sprint_ratio * 0.03)
-				pelvis_rot = Vector3(0.0, s_l * 0.12 * sprint_ratio, s_l * 0.04)
-				spine_low_rot = Vector3(-0.14 - sprint_ratio * 0.16, -s_l * 0.10, 0.0)
-				spine_up_rot = Vector3(-0.10 - sprint_ratio * 0.10, -s_l * 0.12, 0.0)
-				head_rot = Vector3(0.22 + sprint_ratio * 0.16, 0.0, 0.0)
+				if strafe_weight > 0.45:
+					# 2K14 Lateral Side-Shuffle / Defensive Slide Footwork!
+					var shuffle_amp: float = lerpf(0.16, 0.34, sprint_ratio)
+					var open_w: float = absf(s_l) * shuffle_amp
+					pelvis_y = PELVIS_STAND_Y - 0.12 - open_w * 0.08 + absf(cos(_walk_cycle)) * 0.025
+					pelvis_rot = Vector3(0.0, 0.0, -signf(local_vel.x) * 0.08)
+					spine_low_rot = Vector3(-0.20, 0.0, -signf(local_vel.x) * 0.06)
+					spine_up_rot = Vector3(-0.14, hoop_local_yaw * 0.15, 0.0)
+					head_rot = Vector3(0.24, hoop_local_yaw * 0.75, 0.0)
 
-				# Bending knees on backswing & drive-through!
-				var base_crouch: float = 0.22 + sprint_ratio * 0.12
-				l_hip_rot = Vector3(base_crouch + s_l * stride_amp, 0.0, -0.04)
-				l_knee_rot = Vector3(-(0.36 + lift_l * (0.65 + sprint_ratio * 0.55) + maxf(-s_l, 0.0) * 0.35), 0.0, 0.0)
-				l_ankle_rot = Vector3(clampf(-(l_hip_rot.x + l_knee_rot.x) * 0.65, -0.35, 0.45), 0.0, 0.0)
+					l_hip_rot = Vector3(0.42, 0.0, -0.14 - open_w)
+					l_knee_rot = Vector3(-0.82 - lift_l * 0.25, 0.0, 0.0)
+					l_ankle_rot = Vector3(0.40, 0.0, 0.0)
+					r_hip_rot = Vector3(0.42, 0.0, 0.14 + open_w)
+					r_knee_rot = Vector3(-0.82 - lift_r * 0.25, 0.0, 0.0)
+					r_ankle_rot = Vector3(0.40, 0.0, 0.0)
+				else:
+					# Forward Athletic Run / Sprint OR Backpedal Stride + Explosive First-Step Launch!
+					var stride_amp: float = lerpf(0.32, 0.90, sprint_ratio) * (0.72 if is_backpedal else 1.0)
+					var launch_lean: float = sin(launch_t * PI) * 0.22
+					pelvis_y = PELVIS_STAND_Y - 0.06 - sprint_ratio * 0.05 - launch_lean * 0.25 + absf(sin(_walk_cycle)) * (0.035 + sprint_ratio * 0.032)
+					pelvis_rot = Vector3(0.0, s_l * 0.13 * sprint_ratio, s_l * 0.04 + bank_roll * 0.65)
+					var fwd_lean: float = (0.04 if is_backpedal else (-0.14 - sprint_ratio * 0.17 - launch_lean))
+					spine_low_rot = Vector3(fwd_lean, -s_l * 0.11, bank_roll * 0.55)
+					spine_up_rot = Vector3(fwd_lean * 0.68, -s_l * 0.13 + hoop_local_yaw * 0.18, bank_roll * 0.38)
+					head_rot = Vector3(-fwd_lean * 0.95, hoop_local_yaw * 0.72, -bank_roll * 0.35)
 
-				r_hip_rot = Vector3(base_crouch + s_r * stride_amp, 0.0, 0.04)
-				r_knee_rot = Vector3(-(0.36 + lift_r * (0.65 + sprint_ratio * 0.55) + maxf(-s_r, 0.0) * 0.35), 0.0, 0.0)
-				r_ankle_rot = Vector3(clampf(-(r_hip_rot.x + r_knee_rot.x) * 0.65, -0.35, 0.45), 0.0, 0.0)
+					var base_crouch: float = 0.22 + sprint_ratio * 0.13 + launch_lean * 0.6
+					l_hip_rot = Vector3(base_crouch + s_l * stride_amp, 0.0, -0.04)
+					l_knee_rot = Vector3(-(0.36 + lift_l * (0.66 + sprint_ratio * 0.56) + maxf(-s_l, 0.0) * 0.36), 0.0, 0.0)
+					l_ankle_rot = Vector3(clampf(-(l_hip_rot.x + l_knee_rot.x) * 0.65, -0.35, 0.45), 0.0, 0.0)
 
-				# Athletic arm pump while running
-				l_sh_rot = Vector3(0.32 + s_r * (0.45 + sprint_ratio * 0.35), 0.0, -0.16)
-				l_el_rot = Vector3(0.95 + maxf(s_r, 0.0) * 0.55, 0.0, 0.0)
-				r_sh_rot = Vector3(0.32 + s_l * (0.45 + sprint_ratio * 0.35), 0.0, 0.16)
-				r_el_rot = Vector3(0.95 + maxf(s_l, 0.0) * 0.55, 0.0, 0.0)
+					r_hip_rot = Vector3(base_crouch + s_r * stride_amp, 0.0, 0.04)
+					r_knee_rot = Vector3(-(0.36 + lift_r * (0.66 + sprint_ratio * 0.56) + maxf(-s_r, 0.0) * 0.36), 0.0, 0.0)
+					r_ankle_rot = Vector3(clampf(-(r_hip_rot.x + r_knee_rot.x) * 0.65, -0.35, 0.45), 0.0, 0.0)
+
+					# Athletic arm pump while running
+					l_sh_rot = Vector3(0.32 + s_r * (0.45 + sprint_ratio * 0.35), 0.0, -0.16)
+					l_el_rot = Vector3(0.95 + maxf(s_r, 0.0) * 0.55, 0.0, 0.0)
+					r_sh_rot = Vector3(0.32 + s_l * (0.45 + sprint_ratio * 0.35), 0.0, 0.16)
+					r_el_rot = Vector3(0.95 + maxf(s_l, 0.0) * 0.55, 0.0, 0.0)
+
+				# Overlay 2K14 Hard Outside-Foot Plant Stop on sharp direction reversals!
+				if plant_t > 0.01:
+					var p_k: float = sin(plant_t * PI)
+					pelvis_y -= 0.11 * p_k
+					pelvis_rot.z += -plant_side * 0.14 * p_k
+					spine_low_rot.x -= 0.16 * p_k
+					spine_low_rot.z += -plant_side * 0.12 * p_k
+					if plant_side > 0.0:
+						r_hip_rot = r_hip_rot.lerp(Vector3(0.68, 0.0, 0.30), p_k)
+						r_knee_rot = r_knee_rot.lerp(Vector3(-1.22, 0.0, 0.0), p_k)
+						r_ankle_rot = r_ankle_rot.lerp(Vector3(0.52, 0.0, 0.0), p_k)
+					else:
+						l_hip_rot = l_hip_rot.lerp(Vector3(0.68, 0.0, -0.30), p_k)
+						l_knee_rot = l_knee_rot.lerp(Vector3(-1.22, 0.0, 0.0), p_k)
+						l_ankle_rot = l_ankle_rot.lerp(Vector3(0.52, 0.0, 0.0), p_k)
 			else:
-				# Subtle living breathing bounce in idle stance
+				# Living idle stance with subtle breathing + rim LookAt
 				pelvis_y = PELVIS_STAND_Y - 0.05 + sin(_idle_breath) * 0.008
+				head_rot = Vector3(0.08, hoop_local_yaw * 0.75, 0.0)
 
-			# Layer upper-body ball handling poses cleanly over lower-body locomotion!
+			# Layer upper-body ball handling poses cleanly over lower-body 8-way locomotion!
 			if has_ball:
 				if is_posting_up:
-					# Low wide back-to-the-basket post-up stance!
 					pelvis_y -= 0.11
 					spine_low_rot = Vector3(-0.24, 0.0, 0.0)
 					spine_up_rot = Vector3(-0.20, -dribble_hand * 0.22, 0.0)
@@ -176,7 +227,6 @@ func update_pose(delta: float, anim: Dictionary) -> void:
 					r_hip_rot = Vector3(0.45, 0.0, 0.16)
 					r_knee_rot = Vector3(-0.85, 0.0, 0.0)
 					r_ankle_rot = Vector3(0.40, 0.0, 0.0)
-					# Off-arm bent back as a classic low-post arm bar!
 					if dribble_hand > 0.0:
 						l_sh_rot = Vector3(-0.35, 0.0, -0.58)
 						l_el_rot = Vector3(1.25, 0.0, 0.0)
@@ -184,11 +234,10 @@ func update_pose(delta: float, anim: Dictionary) -> void:
 						r_sh_rot = Vector3(-0.35, 0.0, 0.58)
 						r_el_rot = Vector3(1.25, 0.0, 0.0)
 				elif is_triple_threat:
-					# Crisp NBA Triple-Threat: knees bent, elbows bent holding ball tightly at hip pocket!
 					pelvis_y = PELVIS_STAND_Y - 0.09 + sin(_idle_breath) * 0.006
 					spine_low_rot = Vector3(-0.18, dribble_hand * 0.08, 0.0)
 					spine_up_rot = Vector3(-0.14, dribble_hand * 0.10, 0.0)
-					head_rot = Vector3(0.26, -dribble_hand * 0.14, 0.0)
+					head_rot = Vector3(0.24, clampf(hoop_local_yaw * 0.7 - dribble_hand * 0.10, -0.55, 0.55), 0.0)
 					l_hip_rot = Vector3(0.42, 0.0, -0.12)
 					l_knee_rot = Vector3(-0.82, 0.0, 0.0)
 					l_ankle_rot = Vector3(0.40, 0.0, 0.0)
@@ -212,52 +261,55 @@ func update_pose(delta: float, anim: Dictionary) -> void:
 						spine_up_rot.x -= 0.10
 					var bounce_up: float = absf(cos(dribble_phase * PI))
 					var push_down: float = 1.0 - bounce_up
-					var sh_x: float = lerpf(0.32, 0.62, bounce_up)
-					var el_x: float = lerpf(0.45, 1.38, bounce_up)
-					var wr_x: float = lerpf(0.45, -0.35, bounce_up)
+					var sh_x: float = lerpf(0.32, 0.64, bounce_up)
+					var el_x: float = lerpf(0.44, 1.40, bounce_up)
+					var wr_x: float = lerpf(0.46, -0.36, bounce_up)
 
 					if dribble_hand > 0.0:
 						r_sh_rot = Vector3(sh_x, 0.0, 0.24 + push_down * 0.08)
 						r_el_rot = Vector3(el_x, 0.0, 0.0)
 						r_wr_rot = Vector3(wr_x, 0.0, 0.0)
 						if not is_posting_up:
-							l_sh_rot = Vector3(0.52, 0.25, -0.36)
-							l_el_rot = Vector3(1.22, 0.0, 0.0)
+							l_sh_rot = Vector3(0.52 + (0.14 if is_protecting else 0.0), 0.25, -0.36 - (0.18 if is_protecting else 0.0))
+							l_el_rot = Vector3(1.24, 0.0, 0.0)
 					else:
 						l_sh_rot = Vector3(sh_x, 0.0, -0.24 - push_down * 0.08)
 						l_el_rot = Vector3(el_x, 0.0, 0.0)
 						l_wr_rot = Vector3(wr_x, 0.0, 0.0)
 						if not is_posting_up:
-							r_sh_rot = Vector3(0.52, -0.25, 0.36)
-							r_el_rot = Vector3(1.22, 0.0, 0.0)
+							r_sh_rot = Vector3(0.52 + (0.14 if is_protecting else 0.0), -0.25, 0.36 + (0.18 if is_protecting else 0.0))
+							r_el_rot = Vector3(1.24, 0.0, 0.0)
 
 		HoopsPlayer.PlayerState.CROSSOVER:
-			blend_speed = 22.0
+			lower_blend_speed = 23.0
+			upper_blend_speed = 24.0
 			var dip: float = sin(move_t * PI)
-			pelvis_y = PELVIS_STAND_Y - 0.16 * dip - 0.05
-			spine_low_rot = Vector3(-0.30, -dribble_hand * 0.22 * dip, -dribble_hand * 0.18 * dip)
-			spine_up_rot = Vector3(-0.22, -dribble_hand * 0.26 * dip, -dribble_hand * 0.14 * dip)
-			head_rot = Vector3(0.36, dribble_hand * 0.20, 0.0)
+			pelvis_y = PELVIS_STAND_Y - 0.17 * dip - 0.05
+			pelvis_rot = Vector3(0.0, -dribble_hand * 0.14 * dip, -dribble_hand * 0.12 * dip)
+			spine_low_rot = Vector3(-0.30, -dribble_hand * 0.24 * dip, -dribble_hand * 0.18 * dip)
+			spine_up_rot = Vector3(-0.22, -dribble_hand * 0.28 * dip, -dribble_hand * 0.14 * dip)
+			head_rot = Vector3(0.36, clampf(dribble_hand * 0.22 + hoop_local_yaw * 0.4, -0.55, 0.55), 0.0)
 
 			l_hip_rot = Vector3(0.58, 0.0, -0.18)
-			l_knee_rot = Vector3(-1.12, 0.0, 0.0)
-			l_ankle_rot = Vector3(0.52, 0.0, 0.0)
+			l_knee_rot = Vector3(-1.14, 0.0, 0.0)
+			l_ankle_rot = Vector3(0.54, 0.0, 0.0)
 			r_hip_rot = Vector3(0.58, 0.0, 0.18)
-			r_knee_rot = Vector3(-1.12, 0.0, 0.0)
-			r_ankle_rot = Vector3(0.52, 0.0, 0.0)
+			r_knee_rot = Vector3(-1.14, 0.0, 0.0)
+			r_ankle_rot = Vector3(0.54, 0.0, 0.0)
 
-			r_sh_rot = Vector3(0.75, 0.25, 0.20)
-			r_el_rot = Vector3(1.15, 0.0, 0.0)
-			l_sh_rot = Vector3(0.75, -0.25, -0.20)
-			l_el_rot = Vector3(1.15, 0.0, 0.0)
+			r_sh_rot = Vector3(0.76, 0.26, 0.20)
+			r_el_rot = Vector3(1.16, 0.0, 0.0)
+			l_sh_rot = Vector3(0.76, -0.26, -0.20)
+			l_el_rot = Vector3(1.16, 0.0, 0.0)
 
 		HoopsPlayer.PlayerState.HESITATION:
-			blend_speed = 20.0
+			lower_blend_speed = 20.0
+			upper_blend_speed = 21.0
 			var rise: float = sin(move_t * PI)
-			pelvis_y = PELVIS_STAND_Y - 0.04 + rise * 0.04
-			spine_low_rot = Vector3(-0.04, 0.0, -dribble_hand * 0.08 * rise)
-			spine_up_rot = Vector3(0.02, 0.0, -dribble_hand * 0.06 * rise)
-			head_rot = Vector3(0.04, 0.0, 0.0)
+			pelvis_y = PELVIS_STAND_Y - 0.04 + rise * 0.045
+			spine_low_rot = Vector3(-0.04, 0.0, -dribble_hand * 0.09 * rise)
+			spine_up_rot = Vector3(0.03, 0.0, -dribble_hand * 0.07 * rise)
+			head_rot = Vector3(-0.04 * rise, hoop_local_yaw * 0.8, 0.0)
 			l_hip_rot = Vector3(0.18, 0.0, -0.08)
 			l_knee_rot = Vector3(-0.34, 0.0, 0.0)
 			l_ankle_rot = Vector3(0.16, 0.0, 0.0)
@@ -265,27 +317,27 @@ func update_pose(delta: float, anim: Dictionary) -> void:
 			r_knee_rot = Vector3(-0.34, 0.0, 0.0)
 			r_ankle_rot = Vector3(0.16, 0.0, 0.0)
 
-			# High pocket hang dribble selling a pull-up jumper!
 			if dribble_hand > 0.0:
-				r_sh_rot = Vector3(0.88, 0.0, 0.22)
+				r_sh_rot = Vector3(0.90, 0.0, 0.22)
 				r_el_rot = Vector3(1.42, 0.0, 0.0)
-				r_wr_rot = Vector3(-0.35, 0.0, 0.0)
-				l_sh_rot = Vector3(0.72, 0.30, -0.22)
-				l_el_rot = Vector3(1.30, 0.0, 0.0)
+				r_wr_rot = Vector3(-0.36, 0.0, 0.0)
+				l_sh_rot = Vector3(0.74, 0.30, -0.22)
+				l_el_rot = Vector3(1.32, 0.0, 0.0)
 			else:
-				l_sh_rot = Vector3(0.88, 0.0, -0.22)
+				l_sh_rot = Vector3(0.90, 0.0, -0.22)
 				l_el_rot = Vector3(1.42, 0.0, 0.0)
-				l_wr_rot = Vector3(-0.35, 0.0, 0.0)
-				r_sh_rot = Vector3(0.72, -0.30, 0.22)
-				r_el_rot = Vector3(1.30, 0.0, 0.0)
+				l_wr_rot = Vector3(-0.36, 0.0, 0.0)
+				r_sh_rot = Vector3(0.74, -0.30, 0.22)
+				r_el_rot = Vector3(1.32, 0.0, 0.0)
 
 		HoopsPlayer.PlayerState.IN_AND_OUT:
-			blend_speed = 22.0
+			lower_blend_speed = 22.0
+			upper_blend_speed = 23.0
 			var fake: float = sin(move_t * PI)
 			pelvis_y = PELVIS_STAND_Y - 0.12
-			spine_low_rot = Vector3(-0.22, dribble_hand * 0.28 * fake, dribble_hand * 0.16 * fake)
-			spine_up_rot = Vector3(-0.18, dribble_hand * 0.32 * fake, dribble_hand * 0.12 * fake)
-			head_rot = Vector3(0.28, -dribble_hand * 0.35 * fake, 0.0)
+			spine_low_rot = Vector3(-0.22, dribble_hand * 0.30 * fake, dribble_hand * 0.18 * fake)
+			spine_up_rot = Vector3(-0.18, dribble_hand * 0.34 * fake, dribble_hand * 0.14 * fake)
+			head_rot = Vector3(0.28, -dribble_hand * 0.36 * fake, 0.0)
 			l_hip_rot = Vector3(0.48, 0.0, -0.14)
 			l_knee_rot = Vector3(-0.92, 0.0, 0.0)
 			l_ankle_rot = Vector3(0.44, 0.0, 0.0)
@@ -298,12 +350,13 @@ func update_pose(delta: float, anim: Dictionary) -> void:
 			l_el_rot = Vector3(1.25, 0.0, 0.0)
 
 		HoopsPlayer.PlayerState.BEHIND_THE_BACK:
-			blend_speed = 22.0
+			lower_blend_speed = 22.0
+			upper_blend_speed = 23.0
 			var wrap: float = sin(move_t * PI)
 			pelvis_y = PELVIS_STAND_Y - 0.15
-			spine_low_rot = Vector3(-0.24, dribble_hand * 0.34 * wrap, -dribble_hand * 0.14 * wrap)
-			spine_up_rot = Vector3(-0.18, dribble_hand * 0.42 * wrap, -dribble_hand * 0.12 * wrap)
-			head_rot = Vector3(0.30, -dribble_hand * 0.45 * wrap, 0.0)
+			spine_low_rot = Vector3(-0.24, dribble_hand * 0.36 * wrap, -dribble_hand * 0.15 * wrap)
+			spine_up_rot = Vector3(-0.18, dribble_hand * 0.44 * wrap, -dribble_hand * 0.12 * wrap)
+			head_rot = Vector3(0.30, -dribble_hand * 0.46 * wrap, 0.0)
 			l_hip_rot = Vector3(0.55, 0.0, -0.16)
 			l_knee_rot = Vector3(-1.05, 0.0, 0.0)
 			l_ankle_rot = Vector3(0.48, 0.0, 0.0)
@@ -311,30 +364,30 @@ func update_pose(delta: float, anim: Dictionary) -> void:
 			r_knee_rot = Vector3(-1.05, 0.0, 0.0)
 			r_ankle_rot = Vector3(0.48, 0.0, 0.0)
 
-			# Old hand reaches BEHIND the hip (-X shoulder + bent elbow), receiving hand waits in front!
 			if dribble_hand > 0.0:
-				l_sh_rot = Vector3(-0.62 * wrap, 0.0, -0.22)
-				l_el_rot = Vector3(1.18, 0.0, 0.0)
+				l_sh_rot = Vector3(-0.64 * wrap, 0.0, -0.22)
+				l_el_rot = Vector3(1.20, 0.0, 0.0)
 				r_sh_rot = Vector3(0.58, 0.0, 0.28)
 				r_el_rot = Vector3(1.12, 0.0, 0.0)
 			else:
-				r_sh_rot = Vector3(-0.62 * wrap, 0.0, 0.22)
-				r_el_rot = Vector3(1.18, 0.0, 0.0)
+				r_sh_rot = Vector3(-0.64 * wrap, 0.0, 0.22)
+				r_el_rot = Vector3(1.20, 0.0, 0.0)
 				l_sh_rot = Vector3(0.58, 0.0, -0.28)
 				l_el_rot = Vector3(1.12, 0.0, 0.0)
 
 		HoopsPlayer.PlayerState.STEPBACK_DRIBBLE:
-			blend_speed = 20.0
+			lower_blend_speed = 21.0
+			upper_blend_speed = 21.0
 			var hop: float = sin(move_t * PI)
 			pelvis_y = PELVIS_STAND_Y - 0.12
-			spine_low_rot = Vector3(0.10 * hop - 0.14, 0.0, 0.0)
-			spine_up_rot = Vector3(0.08 * hop - 0.10, 0.0, 0.0)
+			spine_low_rot = Vector3(0.12 * hop - 0.14, 0.0, 0.0)
+			spine_up_rot = Vector3(0.09 * hop - 0.10, 0.0, 0.0)
 			head_rot = Vector3(0.14, 0.0, 0.0)
-			l_hip_rot = Vector3(0.52 + hop * 0.25, 0.0, -0.12)
-			l_knee_rot = Vector3(-0.98 - hop * 0.25, 0.0, 0.0)
+			l_hip_rot = Vector3(0.54 + hop * 0.26, 0.0, -0.12)
+			l_knee_rot = Vector3(-1.00 - hop * 0.25, 0.0, 0.0)
 			l_ankle_rot = Vector3(0.40, 0.0, 0.0)
-			r_hip_rot = Vector3(0.45 + hop * 0.15, 0.0, 0.12)
-			r_knee_rot = Vector3(-0.88 - hop * 0.20, 0.0, 0.0)
+			r_hip_rot = Vector3(0.46 + hop * 0.18, 0.0, 0.12)
+			r_knee_rot = Vector3(-0.90 - hop * 0.20, 0.0, 0.0)
 			r_ankle_rot = Vector3(0.38, 0.0, 0.0)
 			r_sh_rot = Vector3(0.62, 0.0, 0.26)
 			r_el_rot = Vector3(1.28, 0.0, 0.0)
@@ -342,14 +395,14 @@ func update_pose(delta: float, anim: Dictionary) -> void:
 			l_el_rot = Vector3(1.22, 0.0, 0.0)
 
 		HoopsPlayer.PlayerState.JAB_STEP:
-			blend_speed = 24.0
+			lower_blend_speed = 25.0
+			upper_blend_speed = 23.0
 			var jab: float = sin(move_t * PI)
 			pelvis_y = PELVIS_STAND_Y - 0.10 - jab * 0.09
 			spine_low_rot = Vector3(-0.22 - jab * 0.12, -jab_side * 0.18 * jab, -jab_side * 0.16 * jab)
 			spine_up_rot = Vector3(-0.18, -jab_side * 0.16 * jab, -jab_side * 0.12 * jab)
 			head_rot = Vector3(0.28, jab_side * 0.16 * jab, 0.0)
 
-			# Jabbing leg lunges aggressively outward with deep bent knee; pivot leg stays planted!
 			if jab_side > 0.0:
 				r_hip_rot = Vector3(0.75 * jab + 0.25, 0.0, 0.34 * jab + 0.08)
 				r_knee_rot = Vector3(-1.25 * jab - 0.35, 0.0, 0.0)
@@ -371,9 +424,9 @@ func update_pose(delta: float, anim: Dictionary) -> void:
 			l_el_rot = Vector3(1.20, 0.0, 0.0)
 
 		HoopsPlayer.PlayerState.PUMP_FAKE:
-			blend_speed = 24.0
+			lower_blend_speed = 24.0
+			upper_blend_speed = 25.0
 			var lift: float = sin(pump_t * PI)
-			# Crisp knee dip then quick upward torso + forehead shot-pocket lift!
 			pelvis_y = PELVIS_STAND_Y - 0.12 + lift * 0.09
 			spine_low_rot = Vector3(lerpf(-0.22, 0.05, lift), 0.0, 0.0)
 			spine_up_rot = Vector3(lerpf(-0.16, 0.06, lift), 0.0, 0.0)
@@ -388,189 +441,293 @@ func update_pose(delta: float, anim: Dictionary) -> void:
 			r_knee_rot = Vector3(knee_bend, 0.0, 0.0)
 			r_ankle_rot = Vector3(hip_bend, 0.0, 0.0)
 
-			# Classic 90° L-shape shooting pocket lift!
-			r_sh_rot = Vector3(lerpf(0.55, 1.48, lift), 0.0, lerpf(0.18, 0.08, lift))
+			var sp_x: float = js.set_point_shoulder_x if js != null else 1.56
+			r_sh_rot = Vector3(lerpf(0.55, sp_x * 0.90, lift), 0.0, lerpf(0.18, 0.08, lift))
 			r_el_rot = Vector3(lerpf(1.35, 1.48, lift), 0.0, 0.0)
 			r_wr_rot = Vector3(lerpf(-0.15, -0.65, lift), 0.0, 0.0)
-			l_sh_rot = Vector3(lerpf(0.55, 1.42, lift), 0.22 * lift, lerpf(-0.18, -0.08, lift))
+			l_sh_rot = Vector3(lerpf(0.55, sp_x * 0.86, lift), 0.22 * lift, lerpf(-0.18, -0.08, lift))
 			l_el_rot = Vector3(lerpf(1.35, 1.42, lift), 0.0, 0.0)
 			l_wr_rot = Vector3(-0.20, 0.0, 0.0)
 
 		HoopsPlayer.PlayerState.JUMP_SHOT_GATHER:
-			blend_speed = 22.0
-			# Two-phase authentic NBA jump shot mechanics:
-			# 0.0 -> 0.35: Deep athletic knee dip & pocket gather
-			# 0.35 -> 1.0: Explosive leg extension + L-shape set point above forehead + cocked wrist!
-			var dip_phase: float = clampf(shot_lift_t / 0.35, 0.0, 1.0)
-			var rise_phase: float = clampf((shot_lift_t - 0.30) / 0.70, 0.0, 1.0)
+			# NBA 2K14 Split LOWER-BODY BASE + UPPER-BODY RELEASE Mechanics!
+			lower_blend_speed = 23.0
+			upper_blend_speed = 21.0
+			var dip_depth: float = js.gather_dip_depth if js != null else 0.16
+			var sway_kick: float = js.sweep_sway_kick if js != null else 0.14
+			var hop_gather: bool = js.hop_gather if js != null else true
+			var set_sh_x: float = js.set_point_shoulder_x if js != null else 1.64
+			var el_tuck: float = js.elbow_tuck if js != null else 1.48
 
+			var dip_phase: float = clampf(shot_lift_t / 0.34, 0.0, 1.0)
+			var rise_phase: float = clampf((shot_lift_t - 0.28) / 0.72, 0.0, 1.0)
 			var squat: float = sin(dip_phase * PI * 0.5) * (1.0 - rise_phase)
-			pelvis_y = PELVIS_STAND_Y - 0.16 * squat
+			pelvis_y = PELVIS_STAND_Y - dip_depth * squat
 
 			var is_stepback: bool = shot_kind == ShotSolver.ShotKind.STEPBACK
 			var is_fade: bool = shot_kind == ShotSolver.ShotKind.FADEAWAY
-			var lean_back: float = (0.24 if is_stepback else (0.16 if is_fade else 0.05)) * rise_phase
-			var lean_side: float = -fade_lean * 0.24 * rise_phase
+			var lean_back: float = (0.26 if is_stepback else (0.19 if is_fade else (0.04 + sway_kick * 0.45))) * rise_phase
+			var lean_side: float = -fade_lean * 0.26 * rise_phase
 
-			pelvis_rot = Vector3(lean_back * 0.35, 0.0, lean_side * 0.5)
-			spine_low_rot = Vector3(lerpf(-0.24 * squat, lean_back * 0.45, rise_phase), -0.10 * rise_phase, lean_side * 0.35)
-			spine_up_rot = Vector3(lerpf(-0.18 * squat, lean_back * 0.35, rise_phase), -0.08 * rise_phase, lean_side * 0.25)
-			head_rot = Vector3(lerpf(0.28 * squat, -0.12 * rise_phase, rise_phase), 0.14 * rise_phase, 0.0)
+			pelvis_rot = Vector3(lean_back * 0.38, 0.0, lean_side * 0.52)
+			spine_low_rot = Vector3(lerpf(-0.25 * squat, lean_back * 0.48, rise_phase), -0.10 * rise_phase, lean_side * 0.36)
+			spine_up_rot = Vector3(lerpf(-0.18 * squat, lean_back * 0.36, rise_phase), -0.08 * rise_phase, lean_side * 0.26)
+			head_rot = Vector3(lerpf(0.28 * squat, -0.14 * rise_phase, rise_phase), 0.14 * rise_phase, 0.0)
 
-			# Deep knee bend on gather -> crisp athletic mid-air extension + subtle shooter's leg sway!
-			var knee_g: float = lerpf(-1.05 * squat - 0.20, -0.16, rise_phase)
-			var hip_g: float = lerpf(0.55 * squat + 0.10, 0.18 if is_stepback else 0.08, rise_phase)
-			var ankle_g: float = lerpf(0.50 * squat + 0.10, -0.22, rise_phase)
+			# Lower-Body Base: hop gather (squared) vs 1-2 step (staggered) + authentic mid-air Sweep-and-Sway!
+			var knee_g: float = lerpf(-1.08 * squat - 0.18, -0.12, rise_phase)
+			var base_stagger: float = 0.0 if hop_gather else 0.16 * squat
+			var air_sway_l: float = (sway_kick + (0.10 if is_stepback else 0.0)) * rise_phase
+			var air_sway_r: float = (sway_kick * 1.25 + (0.18 if is_stepback else 0.0)) * rise_phase
+			var hip_g: float = lerpf(0.56 * squat + 0.10, 0.06, rise_phase)
+			var ankle_g: float = lerpf(0.50 * squat + 0.10, -0.26, rise_phase)
 
-			l_hip_rot = Vector3(hip_g, 0.0, -0.08 - maxf(-fade_lean, 0.0) * 0.22 * rise_phase)
+			l_hip_rot = Vector3(hip_g - base_stagger + air_sway_l, 0.0, -0.08 - maxf(-fade_lean, 0.0) * 0.24 * rise_phase)
 			l_knee_rot = Vector3(knee_g, 0.0, 0.0)
 			l_ankle_rot = Vector3(ankle_g, 0.0, 0.0)
-			r_hip_rot = Vector3(hip_g + (0.14 if is_stepback else 0.06) * rise_phase, 0.0, 0.08 + maxf(fade_lean, 0.0) * 0.22 * rise_phase)
+			r_hip_rot = Vector3(hip_g + base_stagger + air_sway_r, 0.0, 0.08 + maxf(fade_lean, 0.0) * 0.24 * rise_phase)
 			r_knee_rot = Vector3(knee_g, 0.0, 0.0)
 			r_ankle_rot = Vector3(ankle_g, 0.0, 0.0)
 
-			# Shooting arm: climbs into textbook 90° L-shape set point with wrist cocked back!
-			r_sh_rot = Vector3(lerpf(0.58, 1.62, rise_phase), -0.08 * rise_phase, lerpf(0.20, 0.06, rise_phase))
-			r_el_rot = Vector3(lerpf(1.42, 1.48, rise_phase), 0.0, 0.0)
-			r_wr_rot = Vector3(lerpf(-0.20, -0.85, rise_phase), 0.0, 0.0)
+			# Upper-Body Release: Signature Set-Point Height & Elbow Tuck!
+			r_sh_rot = Vector3(lerpf(0.58, set_sh_x, rise_phase), -0.08 * rise_phase, lerpf(0.20, 0.05, rise_phase))
+			r_el_rot = Vector3(lerpf(1.42, el_tuck, rise_phase), 0.0, 0.0)
+			r_wr_rot = Vector3(lerpf(-0.20, -0.88, rise_phase), 0.0, 0.0)
 
-			# Guide hand (left arm) cups cleanly beside the basketball!
-			l_sh_rot = Vector3(lerpf(0.62, 1.54, rise_phase), lerpf(0.18, 0.34, rise_phase), lerpf(-0.20, -0.04, rise_phase))
-			l_el_rot = Vector3(lerpf(1.42, 1.44, rise_phase), 0.0, 0.0)
+			l_sh_rot = Vector3(lerpf(0.62, set_sh_x - 0.10, rise_phase), lerpf(0.18, 0.34, rise_phase), lerpf(-0.20, -0.04, rise_phase))
+			l_el_rot = Vector3(lerpf(1.42, el_tuck - 0.04, rise_phase), 0.0, 0.0)
 			l_wr_rot = Vector3(-0.25, 0.0, 0.0)
 
 		HoopsPlayer.PlayerState.JUMP_SHOT_FOLLOWTHROUGH:
-			blend_speed = 26.0
+			lower_blend_speed = 20.0
+			upper_blend_speed = 26.0
+			var sway_kick: float = js.sweep_sway_kick if js != null else 0.14
+			var set_sh_x: float = js.set_point_shoulder_x if js != null else 1.64
 			var is_stepback: bool = shot_kind == ShotSolver.ShotKind.STEPBACK
 			var is_fade: bool = shot_kind == ShotSolver.ShotKind.FADEAWAY
-			var lean_back: float = 0.22 if is_stepback else (0.15 if is_fade else 0.04)
+			var lean_back: float = 0.24 if is_stepback else (0.18 if is_fade else (0.04 + sway_kick * 0.35))
 			var lean_side: float = -fade_lean * 0.22
 
 			pelvis_y = PELVIS_STAND_Y - 0.02
 			pelvis_rot = Vector3(lean_back * 0.3, 0.0, lean_side * 0.45)
 			spine_low_rot = Vector3(lean_back * 0.4, -0.08, lean_side * 0.30)
 			spine_up_rot = Vector3(lean_back * 0.3, -0.06, lean_side * 0.20)
-			head_rot = Vector3(-0.14, 0.10, 0.0)
+			head_rot = Vector3(-0.15, 0.10, 0.0)
 
 			var air_k: float = clampf(jump_y / 0.45, 0.0, 1.0)
-			l_hip_rot = Vector3(lerpf(0.24, 0.14, air_k), 0.0, -0.08)
+			l_hip_rot = Vector3(lerpf(0.24, 0.12 + sway_kick, air_k), 0.0, -0.08)
 			l_knee_rot = Vector3(lerpf(-0.48, -0.14, air_k), 0.0, 0.0)
-			l_ankle_rot = Vector3(lerpf(0.24, -0.25, air_k), 0.0, 0.0)
-			r_hip_rot = Vector3(lerpf(0.24, 0.20, air_k), 0.0, 0.08)
+			l_ankle_rot = Vector3(lerpf(0.24, -0.26, air_k), 0.0, 0.0)
+			r_hip_rot = Vector3(lerpf(0.24, 0.18 + sway_kick * 1.2, air_k), 0.0, 0.08)
 			r_knee_rot = Vector3(lerpf(-0.48, -0.14, air_k), 0.0, 0.0)
-			r_ankle_rot = Vector3(lerpf(0.24, -0.25, air_k), 0.0, 0.0)
+			r_ankle_rot = Vector3(lerpf(0.24, -0.26, air_k), 0.0, 0.0)
 
-			# Iconic NBA GOOSE-NECK follow-through: elbow fully extended high, wrist snapped forward!
-			r_sh_rot = Vector3(2.42, -0.06, 0.05)
-			r_el_rot = Vector3(0.14, 0.0, 0.0)
-			r_wr_rot = Vector3(1.18, 0.0, 0.0)
+			# Iconic 2K14 Gooseneck Follow-Through (even higher & crisp on GREEN release!)
+			var green_boost: float = 0.12 if last_shot_green else 0.0
+			r_sh_rot = Vector3(clampf(set_sh_x + 0.78 + green_boost, 2.25, 2.66), -0.06, 0.05)
+			r_el_rot = Vector3(0.10, 0.0, 0.0)
+			r_wr_rot = Vector3(1.24 + green_boost * 0.5, 0.0, 0.0)
 
-			# Left guide hand stays softly poised beside head
 			l_sh_rot = Vector3(1.88, 0.22, -0.16)
 			l_el_rot = Vector3(0.68, 0.0, 0.0)
 			l_wr_rot = Vector3(0.10, 0.0, 0.0)
 
 		HoopsPlayer.PlayerState.LAYUP_DRIVE:
-			blend_speed = 24.0
-			var air_arc: float = sin(drive_t * PI)
+			lower_blend_speed = 24.0
+			upper_blend_speed = 24.0
 			var use_left: bool = finish_hand < 0
-			pelvis_y = PELVIS_STAND_Y - 0.04
-			spine_low_rot = Vector3(-0.08, 0.16 * (1.0 if use_left else -1.0), 0.0)
-			spine_up_rot = Vector3(0.06 * air_arc, 0.18 * (1.0 if use_left else -1.0), 0.0)
-			head_rot = Vector3(-0.24 * air_arc, 0.0, 0.0)
+			var is_scoop: bool = finish_style == HoopsPlayer.FinishStyle.SCOOP_LAYUP
 
-			# Classic single-leg basketball layup knee drive (right knee drives UP on right-hand layup!).
-			if use_left:
-				l_hip_rot = Vector3(1.25 * air_arc + 0.2, 0.0, -0.08)
-				l_knee_rot = Vector3(-1.45 * air_arc - 0.2, 0.0, 0.0)
-				r_hip_rot = Vector3(-0.22 * air_arc, 0.0, 0.06)
-				r_knee_rot = Vector3(-0.24, 0.0, 0.0)
-				r_ankle_rot = Vector3(-0.35 * air_arc, 0.0, 0.0)
-				# Left arm sky-high finger roll!
-				l_sh_rot = Vector3(lerpf(1.1, 2.72, clampf(drive_t * 1.9, 0.0, 1.0)), 0.0, -0.12)
-				l_el_rot = Vector3(lerpf(1.2, 0.15, clampf(drive_t * 1.9, 0.0, 1.0)), 0.0, 0.0)
-				l_wr_rot = Vector3(lerpf(-0.5, 0.85, clampf((drive_t - 0.35) * 3.0, 0.0, 1.0)), 0.0, 0.0)
-				r_sh_rot = Vector3(0.55, 0.0, 0.38)
-				r_el_rot = Vector3(1.35, 0.0, 0.0)
+			if drive_t < 0.32:
+				# Phase 1: Authentic 1-2 Gather Footwork on the floor (ball tucked cleanly!)
+				var g_t: float = drive_t / 0.32
+				var step_wave: float = sin(g_t * PI * 2.0)
+				pelvis_y = PELVIS_STAND_Y - 0.14 - sin(g_t * PI) * 0.05
+				spine_low_rot = Vector3(-0.24, 0.0, 0.0)
+				spine_up_rot = Vector3(-0.18, 0.0, 0.0)
+				head_rot = Vector3(0.22, 0.0, 0.0)
+				l_hip_rot = Vector3(0.45 + step_wave * 0.55, 0.0, -0.08)
+				l_knee_rot = Vector3(-0.85 - maxf(step_wave, 0.0) * 0.40, 0.0, 0.0)
+				l_ankle_rot = Vector3(0.40, 0.0, 0.0)
+				r_hip_rot = Vector3(0.45 - step_wave * 0.55, 0.0, 0.08)
+				r_knee_rot = Vector3(-0.85 - maxf(-step_wave, 0.0) * 0.40, 0.0, 0.0)
+				r_ankle_rot = Vector3(0.40, 0.0, 0.0)
+				r_sh_rot = Vector3(0.65, -0.15, 0.20)
+				r_el_rot = Vector3(1.42, 0.0, 0.0)
+				l_sh_rot = Vector3(0.65, 0.15, -0.20)
+				l_el_rot = Vector3(1.42, 0.0, 0.0)
+			elif drive_t < 0.80:
+				# Phase 2: Rim-Warped Aerial Layup (Finger Roll OR Extended Side Scoop!)
+				var air_t: float = (drive_t - 0.32) / 0.48
+				var air_arc: float = sin(air_t * PI)
+				var side_sign: float = -1.0 if use_left else 1.0
+				pelvis_y = PELVIS_STAND_Y - 0.03
+				spine_low_rot = Vector3(-0.08, -side_sign * 0.18, (side_sign * 0.18 if is_scoop else 0.0) * air_arc)
+				spine_up_rot = Vector3(0.08 * air_arc, -side_sign * 0.22, (side_sign * 0.16 if is_scoop else 0.0) * air_arc)
+				head_rot = Vector3(-0.26 * air_arc, 0.0, 0.0)
+
+				var ext_t: float = clampf(air_t * 1.55, 0.0, 1.0)
+				var sh_target: float = 2.48 if is_scoop else 2.78
+				var sh_out: float = (0.34 if is_scoop else 0.12) * side_sign
+				var wr_target: float = -0.35 if is_scoop else 0.88
+
+				if use_left:
+					l_hip_rot = Vector3(1.28 * air_arc + 0.22, 0.0, -0.08)
+					l_knee_rot = Vector3(-1.48 * air_arc - 0.20, 0.0, 0.0)
+					r_hip_rot = Vector3(-0.24 * air_arc, 0.0, 0.06)
+					r_knee_rot = Vector3(-0.24, 0.0, 0.0)
+					r_ankle_rot = Vector3(-0.36 * air_arc, 0.0, 0.0)
+					l_sh_rot = Vector3(lerpf(1.05, sh_target, ext_t), 0.0, sh_out)
+					l_el_rot = Vector3(lerpf(1.25, 0.14, ext_t), 0.0, 0.0)
+					l_wr_rot = Vector3(lerpf(-0.55, wr_target, clampf((air_t - 0.28) * 2.8, 0.0, 1.0)), 0.0, 0.0)
+					r_sh_rot = Vector3(0.55, 0.0, 0.42)
+					r_el_rot = Vector3(1.35, 0.0, 0.0)
+				else:
+					r_hip_rot = Vector3(1.28 * air_arc + 0.22, 0.0, 0.08)
+					r_knee_rot = Vector3(-1.48 * air_arc - 0.20, 0.0, 0.0)
+					l_hip_rot = Vector3(-0.24 * air_arc, 0.0, -0.06)
+					l_knee_rot = Vector3(-0.24, 0.0, 0.0)
+					l_ankle_rot = Vector3(-0.36 * air_arc, 0.0, 0.0)
+					r_sh_rot = Vector3(lerpf(1.05, sh_target, ext_t), 0.0, sh_out)
+					r_el_rot = Vector3(lerpf(1.25, 0.14, ext_t), 0.0, 0.0)
+					r_wr_rot = Vector3(lerpf(-0.55, wr_target, clampf((air_t - 0.28) * 2.8, 0.0, 1.0)), 0.0, 0.0)
+					l_sh_rot = Vector3(0.55, 0.0, -0.42)
+					l_el_rot = Vector3(1.35, 0.0, 0.0)
 			else:
-				r_hip_rot = Vector3(1.25 * air_arc + 0.2, 0.0, 0.08)
-				r_knee_rot = Vector3(-1.45 * air_arc - 0.2, 0.0, 0.0)
-				l_hip_rot = Vector3(-0.22 * air_arc, 0.0, -0.06)
-				l_knee_rot = Vector3(-0.24, 0.0, 0.0)
-				l_ankle_rot = Vector3(-0.35 * air_arc, 0.0, 0.0)
-				# Right arm sky-high finger roll!
-				r_sh_rot = Vector3(lerpf(1.1, 2.72, clampf(drive_t * 1.9, 0.0, 1.0)), 0.0, 0.12)
-				r_el_rot = Vector3(lerpf(1.2, 0.15, clampf(drive_t * 1.9, 0.0, 1.0)), 0.0, 0.0)
-				r_wr_rot = Vector3(lerpf(-0.5, 0.85, clampf((drive_t - 0.35) * 3.0, 0.0, 1.0)), 0.0, 0.0)
-				l_sh_rot = Vector3(0.55, 0.0, -0.38)
-				l_el_rot = Vector3(1.35, 0.0, 0.0)
+				# Phase 3: Soft Athletic Touchdown
+				pelvis_y = PELVIS_STAND_Y - 0.14
+				l_hip_rot = Vector3(0.52, 0.0, -0.10)
+				l_knee_rot = Vector3(-0.98, 0.0, 0.0)
+				l_ankle_rot = Vector3(0.46, 0.0, 0.0)
+				r_hip_rot = Vector3(0.52, 0.0, 0.10)
+				r_knee_rot = Vector3(-0.98, 0.0, 0.0)
+				r_ankle_rot = Vector3(0.46, 0.0, 0.0)
 
 		HoopsPlayer.PlayerState.DUNK_DRIVE:
-			blend_speed = 26.0
-			var air_arc: float = sin(drive_t * PI)
-			var slam_t: float = clampf((drive_t - 0.42) / 0.24, 0.0, 1.0)
-			pelvis_y = PELVIS_STAND_Y - 0.04
-			# Explosive mid-air arch on cock-back -> crunch forward on the rim slam!
-			spine_low_rot = Vector3(lerpf(0.24 * air_arc, -0.22, slam_t), 0.0, 0.0)
-			spine_up_rot = Vector3(lerpf(0.20 * air_arc, -0.18, slam_t), 0.0, 0.0)
-			head_rot = Vector3(lerpf(-0.22, 0.18, slam_t), 0.0, 0.0)
+			lower_blend_speed = 26.0
+			upper_blend_speed = 28.0
+			var is_windmill: bool = finish_style == HoopsPlayer.FinishStyle.WINDMILL_SLAM
 
-			# Athletic tucked dunk knees mid-air!
-			l_hip_rot = Vector3(0.55 * air_arc, 0.0, -0.10)
-			l_knee_rot = Vector3(-1.35 * air_arc - 0.25, 0.0, 0.0)
-			l_ankle_rot = Vector3(-0.30 * air_arc, 0.0, 0.0)
-			r_hip_rot = Vector3(0.75 * air_arc, 0.0, 0.10)
-			r_knee_rot = Vector3(-1.45 * air_arc - 0.25, 0.0, 0.0)
-			r_ankle_rot = Vector3(-0.30 * air_arc, 0.0, 0.0)
+			if drive_t < 0.32:
+				# Phase 1: Explosive 2-Step Dunk Gather & Deep Launch Coil!
+				var g_t: float = drive_t / 0.32
+				var step_wave: float = sin(g_t * PI * 2.0)
+				var coil: float = clampf((g_t - 0.45) / 0.55, 0.0, 1.0)
+				pelvis_y = PELVIS_STAND_Y - 0.15 - coil * 0.09
+				spine_low_rot = Vector3(-0.28 - coil * 0.10, 0.0, 0.0)
+				spine_up_rot = Vector3(-0.20, 0.0, 0.0)
+				head_rot = Vector3(0.20, 0.0, 0.0)
+				l_hip_rot = Vector3(0.55 + step_wave * 0.50 + coil * 0.20, 0.0, -0.10)
+				l_knee_rot = Vector3(-0.95 - coil * 0.38, 0.0, 0.0)
+				l_ankle_rot = Vector3(0.45 + coil * 0.12, 0.0, 0.0)
+				r_hip_rot = Vector3(0.55 - step_wave * 0.50 + coil * 0.20, 0.0, 0.10)
+				r_knee_rot = Vector3(-0.95 - coil * 0.38, 0.0, 0.0)
+				r_ankle_rot = Vector3(0.45 + coil * 0.12, 0.0, 0.0)
+				r_sh_rot = Vector3(0.55, -0.12, 0.18)
+				r_el_rot = Vector3(1.38, 0.0, 0.0)
+				l_sh_rot = Vector3(0.55, 0.12, -0.18)
+				l_el_rot = Vector3(1.38, 0.0, 0.0)
+			elif drive_t < 0.80:
+				# Phase 2: Rim-Warped Aerial Dunk Flight (Tomahawk OR Full 360° Windmill Slam!)
+				var air_t: float = (drive_t - 0.32) / 0.48
+				var air_arc: float = sin(air_t * PI)
+				var slam_t: float = clampf((air_t - 0.46) / 0.26, 0.0, 1.0)
+				pelvis_y = PELVIS_STAND_Y - 0.04
+				spine_low_rot = Vector3(lerpf(0.28 * air_arc, -0.26, slam_t), (0.28 * air_arc if is_windmill else 0.0), 0.0)
+				spine_up_rot = Vector3(lerpf(0.24 * air_arc, -0.22, slam_t), (0.34 * air_arc if is_windmill else 0.0), 0.0)
+				head_rot = Vector3(lerpf(-0.24, 0.20, slam_t), 0.0, 0.0)
 
-			# Cock-back behind head -> violent slam extension!
-			var dunk_sh: float = lerpf(3.05, 2.15, slam_t)
-			var dunk_el: float = lerpf(1.25, 0.12, slam_t)
-			var dunk_wr: float = lerpf(-0.45, 1.05, slam_t)
-			if finish_hand < 0:
-				l_sh_rot = Vector3(dunk_sh, 0.0, -0.18)
-				l_el_rot = Vector3(dunk_el, 0.0, 0.0)
-				l_wr_rot = Vector3(dunk_wr, 0.0, 0.0)
-				r_sh_rot = Vector3(0.25, 0.0, 0.55)
-				r_el_rot = Vector3(1.15, 0.0, 0.0)
-			elif finish_hand > 0:
-				r_sh_rot = Vector3(dunk_sh, 0.0, 0.18)
-				r_el_rot = Vector3(dunk_el, 0.0, 0.0)
-				r_wr_rot = Vector3(dunk_wr, 0.0, 0.0)
-				l_sh_rot = Vector3(0.25, 0.0, -0.55)
-				l_el_rot = Vector3(1.15, 0.0, 0.0)
+				# Athletic tucked dunk knees mid-air!
+				l_hip_rot = Vector3(0.62 * air_arc, 0.0, -0.10)
+				l_knee_rot = Vector3(-1.42 * air_arc - 0.22, 0.0, 0.0)
+				l_ankle_rot = Vector3(-0.32 * air_arc, 0.0, 0.0)
+				r_hip_rot = Vector3(0.82 * air_arc, 0.0, 0.10)
+				r_knee_rot = Vector3(-1.52 * air_arc - 0.22, 0.0, 0.0)
+				r_ankle_rot = Vector3(-0.32 * air_arc, 0.0, 0.0)
+
+				if is_windmill:
+					# Full sweeping 360° WINDMILL arm arc: drops low past waist -> sweeps behind -> slams over rim!
+					var mill_phase: float = clampf(air_t / 0.72, 0.0, 1.0)
+					var mill_sh_x: float = lerpf(-0.65, 2.25, ease(mill_phase, 0.85))
+					if mill_phase < 0.35:
+						mill_sh_x = lerpf(0.30, -0.95, mill_phase / 0.35)
+					else:
+						mill_sh_x = lerpf(-0.95, 2.20, (mill_phase - 0.35) / 0.65)
+					r_sh_rot = Vector3(mill_sh_x, 0.0, 0.28 * (1.0 - slam_t))
+					r_el_rot = Vector3(lerpf(0.35, 0.15, slam_t), 0.0, 0.0)
+					r_wr_rot = Vector3(lerpf(-0.35, 1.15, slam_t), 0.0, 0.0)
+					l_sh_rot = Vector3(0.35, 0.0, -0.68)
+					l_el_rot = Vector3(1.10, 0.0, 0.0)
+				else:
+					var dunk_sh: float = lerpf(3.10, 2.12, slam_t)
+					var dunk_el: float = lerpf(1.28, 0.10, slam_t)
+					var dunk_wr: float = lerpf(-0.48, 1.12, slam_t)
+					if finish_hand < 0:
+						l_sh_rot = Vector3(dunk_sh, 0.0, -0.18)
+						l_el_rot = Vector3(dunk_el, 0.0, 0.0)
+						l_wr_rot = Vector3(dunk_wr, 0.0, 0.0)
+						r_sh_rot = Vector3(0.25, 0.0, 0.58)
+						r_el_rot = Vector3(1.15, 0.0, 0.0)
+					elif finish_hand > 0:
+						r_sh_rot = Vector3(dunk_sh, 0.0, 0.18)
+						r_el_rot = Vector3(dunk_el, 0.0, 0.0)
+						r_wr_rot = Vector3(dunk_wr, 0.0, 0.0)
+						l_sh_rot = Vector3(0.25, 0.0, -0.58)
+						l_el_rot = Vector3(1.15, 0.0, 0.0)
+					else:
+						r_sh_rot = Vector3(dunk_sh, -0.10, 0.10)
+						r_el_rot = Vector3(dunk_el, 0.0, 0.0)
+						r_wr_rot = Vector3(dunk_wr, 0.0, 0.0)
+						l_sh_rot = Vector3(dunk_sh, 0.10, -0.10)
+						l_el_rot = Vector3(dunk_el, 0.0, 0.0)
+						l_wr_rot = Vector3(dunk_wr, 0.0, 0.0)
 			else:
-				# Two-hand tomahawk slam!
-				r_sh_rot = Vector3(dunk_sh, -0.10, 0.10)
-				r_el_rot = Vector3(dunk_el, 0.0, 0.0)
-				r_wr_rot = Vector3(dunk_wr, 0.0, 0.0)
-				l_sh_rot = Vector3(dunk_sh, 0.10, -0.10)
-				l_el_rot = Vector3(dunk_el, 0.0, 0.0)
-				l_wr_rot = Vector3(dunk_wr, 0.0, 0.0)
+				# Phase 3: Heavy Dunk Touchdown Squash!
+				pelvis_y = PELVIS_STAND_Y - 0.18
+				spine_low_rot = Vector3(-0.22, 0.0, 0.0)
+				l_hip_rot = Vector3(0.64, 0.0, -0.12)
+				l_knee_rot = Vector3(-1.18, 0.0, 0.0)
+				l_ankle_rot = Vector3(0.54, 0.0, 0.0)
+				r_hip_rot = Vector3(0.64, 0.0, 0.12)
+				r_knee_rot = Vector3(-1.18, 0.0, 0.0)
+				r_ankle_rot = Vector3(0.54, 0.0, 0.0)
 
-	# Smoothly apply all 18 joint rotations!
-	var k: float = minf(delta * blend_speed, 1.0)
-	pelvis.position.y = lerpf(pelvis.position.y, pelvis_y + jump_y, k)
-	pelvis.rotation = pelvis.rotation.lerp(pelvis_rot, k)
-	spine_lower.rotation = spine_lower.rotation.lerp(spine_low_rot, k)
-	spine_upper.rotation = spine_upper.rotation.lerp(spine_up_rot, k)
-	head.rotation = head.rotation.lerp(head_rot, k)
+	# Additive Spring-Damped Landing Squash Absorption (fires whenever feet hit the court!)
+	if landing_squash > 0.01 and jump_y <= 0.04:
+		var sq: float = sin(clampf(landing_squash, 0.0, 1.0) * PI * 0.5)
+		pelvis_y -= 0.10 * sq
+		spine_low_rot.x -= 0.12 * sq
+		l_hip_rot.x += 0.24 * sq
+		l_knee_rot.x -= 0.44 * sq
+		l_ankle_rot.x += 0.20 * sq
+		r_hip_rot.x += 0.24 * sq
+		r_knee_rot.x -= 0.44 * sq
+		r_ankle_rot.x += 0.20 * sq
 
-	l_hip.rotation = l_hip.rotation.lerp(l_hip_rot, k)
-	l_knee.rotation = l_knee.rotation.lerp(l_knee_rot, k)
-	l_ankle.rotation = l_ankle.rotation.lerp(l_ankle_rot, k)
+	# Smoothly apply all 18 joints with split Lower-Body / Upper-Body blend rates!
+	var k_low: float = minf(delta * lower_blend_speed, 1.0)
+	var k_up: float = minf(delta * upper_blend_speed, 1.0)
+	pelvis.position.y = lerpf(pelvis.position.y, pelvis_y + jump_y, k_low)
+	pelvis.rotation = pelvis.rotation.lerp(pelvis_rot, k_low)
+	spine_lower.rotation = spine_lower.rotation.lerp(spine_low_rot, k_up)
+	spine_upper.rotation = spine_upper.rotation.lerp(spine_up_rot, k_up)
+	head.rotation = head.rotation.lerp(head_rot, k_up)
 
-	r_hip.rotation = r_hip.rotation.lerp(r_hip_rot, k)
-	r_knee.rotation = r_knee.rotation.lerp(r_knee_rot, k)
-	r_ankle.rotation = r_ankle.rotation.lerp(r_ankle_rot, k)
+	l_hip.rotation = l_hip.rotation.lerp(l_hip_rot, k_low)
+	l_knee.rotation = l_knee.rotation.lerp(l_knee_rot, k_low)
+	l_ankle.rotation = l_ankle.rotation.lerp(l_ankle_rot, k_low)
 
-	l_shoulder.rotation = l_shoulder.rotation.lerp(l_sh_rot, k)
-	l_elbow.rotation = l_elbow.rotation.lerp(l_el_rot, k)
-	l_wrist.rotation = l_wrist.rotation.lerp(l_wr_rot, k)
+	r_hip.rotation = r_hip.rotation.lerp(r_hip_rot, k_low)
+	r_knee.rotation = r_knee.rotation.lerp(r_knee_rot, k_low)
+	r_ankle.rotation = r_ankle.rotation.lerp(r_ankle_rot, k_low)
 
-	r_shoulder.rotation = r_shoulder.rotation.lerp(r_sh_rot, k)
-	r_elbow.rotation = r_elbow.rotation.lerp(r_el_rot, k)
-	r_wrist.rotation = r_wrist.rotation.lerp(r_wr_rot, k)
+	l_shoulder.rotation = l_shoulder.rotation.lerp(l_sh_rot, k_up)
+	l_elbow.rotation = l_elbow.rotation.lerp(l_el_rot, k_up)
+	l_wrist.rotation = l_wrist.rotation.lerp(l_wr_rot, k_up)
+
+	r_shoulder.rotation = r_shoulder.rotation.lerp(r_sh_rot, k_up)
+	r_elbow.rotation = r_elbow.rotation.lerp(r_el_rot, k_up)
+	r_wrist.rotation = r_wrist.rotation.lerp(r_wr_rot, k_up)
 
 
 func _build_athletic_rig() -> void:
