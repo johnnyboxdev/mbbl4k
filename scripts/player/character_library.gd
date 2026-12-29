@@ -1,11 +1,26 @@
 class_name CharacterLibrary
 extends RefCounted
 ## Discovers bundled & modded 3D character models (.glb/.gltf/.tscn) and external
-## animations (.tres/.res), and retargets stickman-app world-space animations onto
-## any Godot humanoid Skeleton3D cleanly at runtime.
+## animations (.tres/.res/.glb/.gltf), and retargets both stickman-app world-space
+## animations and arbitrary humanoid .glb clips onto any Godot Skeleton3D cleanly.
 
 const PROCEDURAL_MODEL_ID: String = "__procedural__"
 const STICKMAN_SOURCE_SPACE: String = "stickman_world_x_mirrored"
+const GLB_MAGIC: int = 0x46546C67 # "glTF"
+const GLB_CHUNK_JSON: int = 0x4E4F534A # "JSON"
+
+const LIMB_ALIGN_BONES: Array[String] = [
+	"LeftUpperArm",
+	"LeftLowerArm",
+	"LeftHand",
+	"RightUpperArm",
+	"RightLowerArm",
+	"RightHand",
+	"LeftUpperLeg",
+	"LeftLowerLeg",
+	"RightUpperLeg",
+	"RightLowerLeg",
+]
 
 
 class ModelEntry extends RefCounted:
@@ -19,7 +34,7 @@ class ModelEntry extends RefCounted:
 class AnimEntry extends RefCounted:
 	var id: String = ""
 	var display_name: String = ""
-	var source_kind: String = "external" ## "model" or "external"
+	var source_kind: String = "external" ## "model", "external", or "glb"
 	var anim_name: String = ""
 	var file_path: String = ""
 
@@ -34,6 +49,9 @@ static func discover_models() -> Array[ModelEntry]:
 		"res://assets/characters/mbbl4k_player14.glb",
 	]:
 		if ResourceLoader.exists(bundled_path):
+			var info: Dictionary = _peek_glb_info(bundled_path)
+			if bool(info.get("valid", false)) and not bool(info.get("has_meshes", true)):
+				continue
 			_add_model_entry(results, seen_ids, bundled_path, bundled_path.get_file().get_basename(), bundled_path, false, false)
 
 	# 2. Scan res://assets/characters for any additional models.
@@ -98,10 +116,15 @@ static func discover_external_animations() -> Array[AnimEntry]:
 	if ResourceLoader.exists(bundled_anim) or FileAccess.file_exists(bundled_anim):
 		_add_anim_entry(results, seen_ids, bundled_anim)
 
-	# 2. Scan res://assets/animations and mod animation directories.
-	_scan_anims_dir("res://assets/animations", results, seen_ids, true)
+	# 2. Scan animation folders for .tres/.res/.glb/.gltf clips.
+	_scan_anims_dir("res://assets/animations", results, seen_ids, true, false)
 	for mod_dir: String in _get_animation_mod_dirs():
-		_scan_anims_dir(mod_dir, results, seen_ids, false)
+		_scan_anims_dir(mod_dir, results, seen_ids, false, false)
+
+	# 3. Scan character folders for .glb/.gltf animation clips (so stickman.glb & other rigs work directly!).
+	_scan_anims_dir("res://assets/characters", results, seen_ids, true, true)
+	for char_dir: String in _get_character_mod_dirs():
+		_scan_anims_dir(char_dir, results, seen_ids, false, true)
 
 	return results
 
@@ -123,14 +146,88 @@ static func load_and_retarget_animation(
 		return null
 
 	var is_stickman_world: bool = parsed_as_raw_stickman \
-		or String(raw_anim.get_meta("mbbl4k_source_space", "")) == STICKMAN_SOURCE_SPACE \
-		or _detect_stickman_world_space(raw_anim)
+		or String(raw_anim.get_meta("mbbl4k_source_space", "")) == STICKMAN_SOURCE_SPACE
 
 	var skel_rel_path: String = String(anim_root.get_path_to(target_skel))
 	if not is_stickman_world:
-		return _remap_native_animation(raw_anim, target_skel, skel_rel_path, is_looping_slot)
+		return _remap_native_animation(raw_anim, target_skel, skel_rel_path, is_looping_slot, file_path)
 
-	return _retarget_stickman_animation(raw_anim, target_skel, skel_rel_path, is_looping_slot)
+	return _retarget_stickman_animation(raw_anim, target_skel, skel_rel_path, is_looping_slot, file_path)
+
+
+static func load_and_retarget_glb_clip(
+	glb_path: String,
+	clip_name: String,
+	target_skel: Skeleton3D,
+	anim_root: Node,
+	is_looping_slot: bool
+) -> Animation:
+	if target_skel == null or anim_root == null or glb_path.is_empty() or clip_name.is_empty():
+		return null
+
+	var gltf_doc := GLTFDocument.new()
+	var gltf_state := GLTFState.new()
+	var err: Error = ERR_FILE_NOT_FOUND
+
+	if glb_path.to_lower().ends_with(".gltf"):
+		var abs_path: String = ProjectSettings.globalize_path(glb_path)
+		if not FileAccess.file_exists(abs_path):
+			push_warning("CharacterLibrary: GLTF clip file not found: %s" % abs_path)
+			return null
+		err = gltf_doc.append_from_file(abs_path, gltf_state)
+	else:
+		var bytes: PackedByteArray = FileAccess.get_file_as_bytes(glb_path)
+		if bytes.is_empty():
+			var abs_path: String = ProjectSettings.globalize_path(glb_path)
+			bytes = FileAccess.get_file_as_bytes(abs_path)
+		if bytes.is_empty():
+			push_warning("CharacterLibrary: GLB clip file not found or empty: %s" % glb_path)
+			return null
+		err = gltf_doc.append_from_buffer(bytes, "", gltf_state)
+
+	if err != OK:
+		push_warning("CharacterLibrary: Failed to parse GLB/GLTF '%s' (err %d)" % [glb_path, err])
+		return null
+
+	var src_inst: Node = gltf_doc.generate_scene(gltf_state)
+	if src_inst == null:
+		push_warning("CharacterLibrary: GLTFDocument returned null scene for '%s'" % glb_path)
+		return null
+
+	var src_skel := _find_node_of_type(src_inst, "Skeleton3D") as Skeleton3D
+	var src_anim_player := _find_node_of_type(src_inst, "AnimationPlayer") as AnimationPlayer
+	if src_skel == null or src_anim_player == null:
+		push_warning("CharacterLibrary: '%s' lacks Skeleton3D or AnimationPlayer" % glb_path)
+		src_inst.free()
+		return null
+
+	var src_anim: Animation = null
+	if src_anim_player.has_animation(clip_name):
+		src_anim = src_anim_player.get_animation(clip_name)
+	else:
+		var suffix: String = "/" + clip_name
+		for nm_v: Variant in src_anim_player.get_animation_list():
+			var nm: String = str(nm_v)
+			if nm == clip_name or nm.ends_with(suffix):
+				src_anim = src_anim_player.get_animation(nm)
+				break
+
+	if src_anim == null:
+		push_warning("CharacterLibrary: Clip '%s' not found in '%s'" % [clip_name, glb_path])
+		src_inst.free()
+		return null
+
+	var skel_rel_path: String = String(anim_root.get_path_to(target_skel))
+	var out_anim: Animation = _retarget_skeleton_animation(
+		src_anim,
+		src_skel,
+		target_skel,
+		skel_rel_path,
+		is_looping_slot,
+		"%s::%s" % [glb_path.get_file(), clip_name]
+	)
+	src_inst.free()
+	return out_anim
 
 
 static func animation_has_vertical_hip_motion(anim: Animation, skel: Skeleton3D) -> bool:
@@ -183,43 +280,282 @@ static func _animation_has_keys(anim: Animation) -> bool:
 	return false
 
 
-static func _detect_stickman_world_space(anim: Animation) -> bool:
-	var left_shin_idx: int = -1
-	var right_shin_idx: int = -1
-	for i: int in range(anim.get_track_count()):
-		if anim.track_get_type(i) != Animation.TYPE_ROTATION_3D:
-			continue
-		var bname: String = _extract_bone_name(anim.track_get_path(i))
-		if bname == "LeftLowerLeg":
-			left_shin_idx = i
-		elif bname == "RightLowerLeg":
-			right_shin_idx = i
-	if left_shin_idx < 0 or right_shin_idx < 0:
-		return false
-	if anim.track_get_key_count(left_shin_idx) == 0 or anim.track_get_key_count(right_shin_idx) == 0:
-		return false
-	var ql_v: Variant = anim.track_get_key_value(left_shin_idx, 0)
-	var qr_v: Variant = anim.track_get_key_value(right_shin_idx, 0)
-	if not (ql_v is Quaternion and qr_v is Quaternion):
-		return false
-	var ql: Quaternion = (ql_v as Quaternion).normalized()
-	var qr: Quaternion = (qr_v as Quaternion).normalized()
-	# Angle > ~110° from identity means world-space downward shin vectors, not local knee bends.
-	return absf(ql.w) < 0.57 and absf(qr.w) < 0.57
-
-
 static func _remap_native_animation(
 	raw_anim: Animation,
 	target_skel: Skeleton3D,
 	skel_rel_path: String,
-	is_looping_slot: bool
+	is_looping_slot: bool,
+	source_label: String = ""
 ) -> Animation:
-	var out_anim: Animation = raw_anim.duplicate(true) as Animation
-	for i: int in range(out_anim.get_track_count()):
-		var bname: String = _extract_bone_name(out_anim.track_get_path(i))
-		if not bname.is_empty() and target_skel.find_bone(bname) >= 0:
-			out_anim.track_set_path(i, NodePath("%s:%s" % [skel_rel_path, bname]))
+	var out_anim := Animation.new()
+	out_anim.length = raw_anim.length
+	out_anim.resource_name = raw_anim.resource_name
 	out_anim.loop_mode = Animation.LOOP_LINEAR if is_looping_slot else Animation.LOOP_NONE
+
+	var matched_rot_bones: Dictionary = {}
+	var copied_pos_hips: bool = false
+
+	for i: int in range(raw_anim.get_track_count()):
+		var ttype: Animation.TrackType = raw_anim.track_get_type(i)
+		if ttype != Animation.TYPE_ROTATION_3D and ttype != Animation.TYPE_POSITION_3D:
+			continue
+		var bname: String = _extract_bone_name(raw_anim.track_get_path(i))
+		var bone_idx: int = _find_bone_flexible(target_skel, bname)
+		if bone_idx < 0:
+			continue
+		var canonical_bname: String = target_skel.get_bone_name(bone_idx)
+		var key_count: int = raw_anim.track_get_key_count(i)
+		if key_count <= 0:
+			continue
+
+		if ttype == Animation.TYPE_ROTATION_3D:
+			if matched_rot_bones.has(bone_idx):
+				continue
+			var dst_t: int = out_anim.add_track(Animation.TYPE_ROTATION_3D)
+			out_anim.track_set_path(dst_t, NodePath("%s:%s" % [skel_rel_path, canonical_bname]))
+			out_anim.track_set_interpolation_type(dst_t, raw_anim.track_get_interpolation_type(i))
+			for k: int in range(key_count):
+				var v: Variant = raw_anim.track_get_key_value(i, k)
+				if v is Quaternion:
+					var q: Quaternion = (v as Quaternion).normalized()
+					var kt: float = raw_anim.track_get_key_time(i, k)
+					var k_idx: int = out_anim.rotation_track_insert_key(dst_t, kt, q)
+					out_anim.track_set_key_transition(dst_t, k_idx, raw_anim.track_get_key_transition(i, k))
+			matched_rot_bones[bone_idx] = true
+		elif ttype == Animation.TYPE_POSITION_3D and canonical_bname == "Hips" and not copied_pos_hips:
+			var dst_p: int = out_anim.add_track(Animation.TYPE_POSITION_3D)
+			out_anim.track_set_path(dst_p, NodePath("%s:Hips" % skel_rel_path))
+			out_anim.track_set_interpolation_type(dst_p, raw_anim.track_get_interpolation_type(i))
+			for k: int in range(key_count):
+				var pv: Variant = raw_anim.track_get_key_value(i, k)
+				if pv is Vector3:
+					var kt: float = raw_anim.track_get_key_time(i, k)
+					var k_idx: int = out_anim.position_track_insert_key(dst_p, kt, pv as Vector3)
+					out_anim.track_set_key_transition(dst_p, k_idx, raw_anim.track_get_key_transition(i, k))
+			copied_pos_hips = true
+
+	# Reset any untracked target skeleton bones to rest rotation so previous animations never leak.
+	for idx: int in range(target_skel.get_bone_count()):
+		if matched_rot_bones.has(idx):
+			continue
+		var rest_q: Quaternion = target_skel.get_bone_rest(idx).basis.get_rotation_quaternion().normalized()
+		var rest_t: int = out_anim.add_track(Animation.TYPE_ROTATION_3D)
+		out_anim.track_set_path(rest_t, NodePath("%s:%s" % [skel_rel_path, target_skel.get_bone_name(idx)]))
+		out_anim.track_set_interpolation_type(rest_t, Animation.INTERPOLATION_LINEAR)
+		out_anim.rotation_track_insert_key(rest_t, 0.0, rest_q)
+
+	print("CharacterLibrary: native_remap '%s' (%d/%d bones matched, hips_pos=%s)" % [
+		source_label if not source_label.is_empty() else raw_anim.resource_name,
+		matched_rot_bones.size(),
+		target_skel.get_bone_count(),
+		str(copied_pos_hips),
+	])
+	return out_anim
+
+
+static func _retarget_skeleton_animation(
+	src_anim: Animation,
+	src_skel: Skeleton3D,
+	dst_skel: Skeleton3D,
+	skel_rel_path: String,
+	is_looping_slot: bool,
+	source_label: String = ""
+) -> Animation:
+	var src_count: int = src_skel.get_bone_count()
+	var dst_count: int = dst_skel.get_bone_count()
+	var src_topo: Array[int] = _get_topological_bone_order(src_skel)
+	var dst_topo: Array[int] = _get_topological_bone_order(dst_skel)
+
+	var src_global_rest: Array[Transform3D] = []
+	var src_global_rest_q: Array[Quaternion] = []
+	var src_rest_local_q: Array[Quaternion] = []
+	var src_rest_local_pos: Array[Vector3] = []
+	src_global_rest.resize(src_count)
+	src_global_rest_q.resize(src_count)
+	src_rest_local_q.resize(src_count)
+	src_rest_local_pos.resize(src_count)
+	for i: int in range(src_count):
+		var gr: Transform3D = src_skel.get_bone_global_rest(i)
+		var lr: Transform3D = src_skel.get_bone_rest(i)
+		src_global_rest[i] = gr
+		src_global_rest_q[i] = gr.basis.get_rotation_quaternion().normalized()
+		src_rest_local_q[i] = lr.basis.get_rotation_quaternion().normalized()
+		src_rest_local_pos[i] = lr.origin
+
+	var dst_global_rest: Array[Transform3D] = []
+	var dst_global_rest_q: Array[Quaternion] = []
+	var dst_rest_local_q: Array[Quaternion] = []
+	var dst_rest_local_pos: Array[Vector3] = []
+	dst_global_rest.resize(dst_count)
+	dst_global_rest_q.resize(dst_count)
+	dst_rest_local_q.resize(dst_count)
+	dst_rest_local_pos.resize(dst_count)
+	for i: int in range(dst_count):
+		var gr: Transform3D = dst_skel.get_bone_global_rest(i)
+		var lr: Transform3D = dst_skel.get_bone_rest(i)
+		dst_global_rest[i] = gr
+		dst_global_rest_q[i] = gr.basis.get_rotation_quaternion().normalized()
+		dst_rest_local_q[i] = lr.basis.get_rotation_quaternion().normalized()
+		dst_rest_local_pos[i] = lr.origin
+
+	var src_rest_dir: Array[Vector3] = _compute_bone_rest_dirs(src_skel, src_global_rest)
+	var dst_rest_dir: Array[Vector3] = _compute_bone_rest_dirs(dst_skel, dst_global_rest)
+
+	# Map target bones to source bones flexibly (exact, case-insensitive, or mixamorig: suffix).
+	var dst_to_src: Dictionary = {}
+	for d_idx: int in range(dst_count):
+		var s_idx: int = _find_bone_flexible(src_skel, dst_skel.get_bone_name(d_idx))
+		if s_idx >= 0:
+			dst_to_src[d_idx] = s_idx
+
+	# Only flip 180° around +Y if both skeletons have unambiguous opposite foot-forward directions.
+	var facing_rot: Quaternion = Quaternion.IDENTITY
+	var src_fwd_z: float = _measure_foot_forward_z(src_skel, src_global_rest)
+	var dst_fwd_z: float = _measure_foot_forward_z(dst_skel, dst_global_rest)
+	if absf(src_fwd_z) > 0.25 and absf(dst_fwd_z) > 0.25 and src_fwd_z * dst_fwd_z < 0.0:
+		facing_rot = Quaternion(Vector3.UP, PI).normalized()
+
+	var facing_basis := Basis(facing_rot)
+	var facing_inv: Quaternion = facing_rot.inverse()
+	var align_threshold: float = deg_to_rad(2.0)
+
+	var align_rest: Array[Quaternion] = []
+	align_rest.resize(dst_count)
+	for d_idx: int in range(dst_count):
+		align_rest[d_idx] = Quaternion.IDENTITY
+		if not dst_to_src.has(d_idx):
+			continue
+		var d_name: String = dst_skel.get_bone_name(d_idx)
+		if not LIMB_ALIGN_BONES.has(d_name):
+			continue
+		var s_idx: int = int(dst_to_src[d_idx])
+		var src_d: Vector3 = (facing_basis * src_rest_dir[s_idx]).normalized()
+		var dst_d: Vector3 = dst_rest_dir[d_idx]
+		if src_d.angle_to(dst_d) > align_threshold:
+			align_rest[d_idx] = _quat_from_to(dst_d, src_d)
+
+	# Index source animation tracks by source bone index.
+	var src_rot_tracks: Dictionary = {}
+	var src_pos_tracks: Dictionary = {}
+	var times: Array[float] = []
+	for i: int in range(src_anim.get_track_count()):
+		var ttype: Animation.TrackType = src_anim.track_get_type(i)
+		if ttype != Animation.TYPE_ROTATION_3D and ttype != Animation.TYPE_POSITION_3D:
+			continue
+		var s_idx: int = _find_bone_flexible(src_skel, _extract_bone_name(src_anim.track_get_path(i)))
+		if s_idx < 0:
+			continue
+		if ttype == Animation.TYPE_ROTATION_3D and not src_rot_tracks.has(s_idx):
+			src_rot_tracks[s_idx] = i
+		elif ttype == Animation.TYPE_POSITION_3D and not src_pos_tracks.has(s_idx):
+			src_pos_tracks[s_idx] = i
+		else:
+			continue
+		for k: int in range(src_anim.track_get_key_count(i)):
+			var kt: float = src_anim.track_get_key_time(i, k)
+			var exists: bool = false
+			for existing_t: float in times:
+				if absf(existing_t - kt) < 0.0005:
+					exists = true
+					break
+			if not exists:
+				times.append(kt)
+
+	if times.is_empty():
+		return null
+	times.sort()
+
+	var anim_len: float = src_anim.length if src_anim.length > 0.0 else times[times.size() - 1]
+	if times.size() > 120 and anim_len > 0.0:
+		var uniform_times: Array[float] = []
+		var step: float = 1.0 / 30.0
+		var t_cur: float = 0.0
+		while t_cur < anim_len - 0.0005:
+			uniform_times.append(t_cur)
+			t_cur += step
+		uniform_times.append(anim_len)
+		times = uniform_times
+
+	var out_anim := Animation.new()
+	out_anim.length = anim_len
+	out_anim.resource_name = src_anim.resource_name
+	out_anim.loop_mode = Animation.LOOP_LINEAR if is_looping_slot else Animation.LOOP_NONE
+
+	var rot_track_for_dst: Dictionary = {}
+	for d_idx: int in dst_topo:
+		var t_idx: int = out_anim.add_track(Animation.TYPE_ROTATION_3D)
+		out_anim.track_set_path(t_idx, NodePath("%s:%s" % [skel_rel_path, dst_skel.get_bone_name(d_idx)]))
+		out_anim.track_set_interpolation_type(t_idx, Animation.INTERPOLATION_LINEAR)
+		rot_track_for_dst[d_idx] = t_idx
+
+	var src_hips_idx: int = _find_bone_flexible(src_skel, "Hips")
+	var dst_hips_idx: int = _find_bone_flexible(dst_skel, "Hips")
+	var dst_hips_pos_track: int = -1
+	var height_ratio: float = 1.0
+	if dst_hips_idx >= 0 and src_hips_idx >= 0:
+		dst_hips_pos_track = out_anim.add_track(Animation.TYPE_POSITION_3D)
+		out_anim.track_set_path(dst_hips_pos_track, NodePath("%s:%s" % [skel_rel_path, dst_skel.get_bone_name(dst_hips_idx)]))
+		out_anim.track_set_interpolation_type(dst_hips_pos_track, Animation.INTERPOLATION_LINEAR)
+		height_ratio = maxf(dst_global_rest[dst_hips_idx].origin.y, 0.1) / maxf(src_global_rest[src_hips_idx].origin.y, 0.1)
+
+	var src_motion_scale: float = maxf(src_skel.motion_scale, 0.001)
+	var dst_motion_scale: float = maxf(dst_skel.motion_scale, 0.001)
+
+	for t: float in times:
+		var g_src_pose: Array[Quaternion] = []
+		var g_src_pos: Array[Vector3] = []
+		var delta_world: Array[Quaternion] = []
+		g_src_pose.resize(src_count)
+		g_src_pos.resize(src_count)
+		delta_world.resize(src_count)
+
+		for s_idx: int in src_topo:
+			var q_s_local: Quaternion = src_rest_local_q[s_idx]
+			if src_rot_tracks.has(s_idx):
+				q_s_local = src_anim.rotation_track_interpolate(int(src_rot_tracks[s_idx]), t).normalized()
+			var p_s_local: Vector3 = src_rest_local_pos[s_idx]
+			if src_pos_tracks.has(s_idx):
+				p_s_local = src_anim.position_track_interpolate(int(src_pos_tracks[s_idx]), t) * src_motion_scale
+
+			var sp: int = src_skel.get_bone_parent(s_idx)
+			if sp < 0:
+				g_src_pose[s_idx] = q_s_local
+				g_src_pos[s_idx] = p_s_local
+			else:
+				g_src_pose[s_idx] = (g_src_pose[sp] * q_s_local).normalized()
+				g_src_pos[s_idx] = g_src_pos[sp] + (Basis(g_src_pose[sp]) * p_s_local)
+
+			delta_world[s_idx] = (facing_rot * g_src_pose[s_idx] * src_global_rest_q[s_idx].inverse() * facing_inv).normalized()
+
+		var g_dst_target: Array[Quaternion] = []
+		g_dst_target.resize(dst_count)
+		for d_idx: int in dst_topo:
+			var dp: int = dst_skel.get_bone_parent(d_idx)
+			if dst_to_src.has(d_idx):
+				var s_idx: int = int(dst_to_src[d_idx])
+				g_dst_target[d_idx] = (delta_world[s_idx] * align_rest[d_idx] * dst_global_rest_q[d_idx]).normalized()
+			elif dp >= 0:
+				g_dst_target[d_idx] = (g_dst_target[dp] * dst_rest_local_q[d_idx]).normalized()
+			else:
+				g_dst_target[d_idx] = dst_global_rest_q[d_idx]
+
+			var q_dst_local: Quaternion = g_dst_target[d_idx]
+			if dp >= 0:
+				q_dst_local = (g_dst_target[dp].inverse() * g_dst_target[d_idx]).normalized()
+			out_anim.rotation_track_insert_key(int(rot_track_for_dst[d_idx]), t, q_dst_local)
+
+		if dst_hips_pos_track >= 0:
+			var delta_m: Vector3 = (facing_basis * (g_src_pos[src_hips_idx] - src_global_rest[src_hips_idx].origin)) * height_ratio
+			var dst_hips_meters: Vector3 = dst_rest_local_pos[dst_hips_idx] + delta_m
+			out_anim.position_track_insert_key(dst_hips_pos_track, t, dst_hips_meters / dst_motion_scale)
+
+	print("CharacterLibrary: glb_retarget '%s' (%d/%d bones matched, %d keys, facing_flip=%s)" % [
+		source_label if not source_label.is_empty() else src_anim.resource_name,
+		dst_to_src.size(),
+		dst_count,
+		times.size(),
+		str(facing_rot != Quaternion.IDENTITY),
+	])
 	return out_anim
 
 
@@ -227,7 +563,8 @@ static func _retarget_stickman_animation(
 	raw_anim: Animation,
 	target_skel: Skeleton3D,
 	skel_rel_path: String,
-	is_looping_slot: bool
+	is_looping_slot: bool,
+	source_label: String = ""
 ) -> Animation:
 	var bone_tracks: Dictionary = {}
 	var times: Array[float] = []
@@ -256,36 +593,12 @@ static func _retarget_stickman_animation(
 	var bone_count: int = target_skel.get_bone_count()
 	var topo_bones: Array[int] = _get_topological_bone_order(target_skel)
 
-	var primary_children: Dictionary = {
-		"Hips": "Spine",
-		"Spine": "Chest",
-		"Chest": "UpperChest",
-		"UpperChest": "Neck",
-		"Neck": "Head",
-		"LeftShoulder": "LeftUpperArm",
-		"LeftUpperArm": "LeftLowerArm",
-		"LeftLowerArm": "LeftHand",
-		"LeftHand": "LeftMiddleProximal",
-		"RightShoulder": "RightUpperArm",
-		"RightUpperArm": "RightLowerArm",
-		"RightLowerArm": "RightHand",
-		"RightHand": "RightMiddleProximal",
-		"LeftUpperLeg": "LeftLowerLeg",
-		"LeftLowerLeg": "LeftFoot",
-		"LeftFoot": "LeftToes",
-		"RightUpperLeg": "RightLowerLeg",
-		"RightLowerLeg": "RightFoot",
-		"RightFoot": "RightToes",
-	}
-
 	var global_rest: Array[Transform3D] = []
 	var global_rest_q: Array[Quaternion] = []
 	var rest_origin_local: Array[Vector3] = []
-	var rest_dir: Array[Vector3] = []
 	global_rest.resize(bone_count)
 	global_rest_q.resize(bone_count)
 	rest_origin_local.resize(bone_count)
-	rest_dir.resize(bone_count)
 
 	for idx: int in range(bone_count):
 		var gr: Transform3D = target_skel.get_bone_global_rest(idx)
@@ -293,34 +606,11 @@ static func _retarget_stickman_animation(
 		global_rest_q[idx] = gr.basis.get_rotation_quaternion().normalized()
 		rest_origin_local[idx] = target_skel.get_bone_rest(idx).origin
 
-	for idx: int in range(bone_count):
-		var bname: String = target_skel.get_bone_name(idx)
-		var dir: Vector3 = (global_rest[idx].basis * Vector3.UP).normalized()
-		if bname == "Head":
-			dir = Vector3.UP
-		elif primary_children.has(bname):
-			var child_name: String = str(primary_children[bname])
-			var c_idx: int = target_skel.find_bone(child_name)
-			if c_idx < 0 and bname == "Chest":
-				c_idx = target_skel.find_bone("Neck")
-			if c_idx >= 0:
-				var diff: Vector3 = global_rest[c_idx].origin - global_rest[idx].origin
-				if diff.length_squared() > 0.000001:
-					dir = diff.normalized()
-			elif bname == "LeftHand" or bname == "RightHand":
-				var arm_name: String = "LeftLowerArm" if bname == "LeftHand" else "RightLowerArm"
-				var a_idx: int = target_skel.find_bone(arm_name)
-				if a_idx >= 0:
-					var arm_diff: Vector3 = global_rest[idx].origin - global_rest[a_idx].origin
-					if arm_diff.length_squared() > 0.000001:
-						dir = arm_diff.normalized()
-			elif bname == "LeftFoot" or bname == "RightFoot":
-				dir = Vector3(0.0, 0.0, 1.0)
-		rest_dir[idx] = dir
+	var rest_dir: Array[Vector3] = _compute_bone_rest_dirs(target_skel, global_rest)
 
 	var foot_bone_indices: Array[int] = []
 	for fname: String in ["LeftFoot", "RightFoot", "LeftToes", "RightToes"]:
-		var f_idx: int = target_skel.find_bone(fname)
+		var f_idx: int = _find_bone_flexible(target_skel, fname)
 		if f_idx >= 0:
 			foot_bone_indices.append(f_idx)
 
@@ -343,11 +633,11 @@ static func _retarget_stickman_animation(
 		out_anim.track_set_interpolation_type(t_idx, Animation.INTERPOLATION_LINEAR)
 		rot_track_for_bone[idx] = t_idx
 
-	var hips_idx: int = target_skel.find_bone("Hips")
+	var hips_idx: int = _find_bone_flexible(target_skel, "Hips")
 	var hips_pos_track: int = -1
 	if hips_idx >= 0:
 		hips_pos_track = out_anim.add_track(Animation.TYPE_POSITION_3D)
-		out_anim.track_set_path(hips_pos_track, NodePath("%s:Hips" % skel_rel_path))
+		out_anim.track_set_path(hips_pos_track, NodePath("%s:%s" % [skel_rel_path, target_skel.get_bone_name(hips_idx)]))
 		out_anim.track_set_interpolation_type(hips_pos_track, Animation.INTERPOLATION_LINEAR)
 
 	var motion_scale: float = maxf(target_skel.motion_scale, 0.001)
@@ -408,7 +698,106 @@ static func _retarget_stickman_animation(
 			)
 			out_anim.position_track_insert_key(hips_pos_track, t, hips_pos_meters / motion_scale)
 
+	print("CharacterLibrary: stickman_world '%s' (%d source tracks -> %d bones, %d keys)" % [
+		source_label if not source_label.is_empty() else raw_anim.resource_name,
+		bone_tracks.size(),
+		bone_count,
+		times.size(),
+	])
 	return out_anim
+
+
+static func _compute_bone_rest_dirs(skel: Skeleton3D, global_rest: Array[Transform3D]) -> Array[Vector3]:
+	var primary_children: Dictionary = {
+		"Hips": "Spine",
+		"Spine": "Chest",
+		"Chest": "UpperChest",
+		"UpperChest": "Neck",
+		"Neck": "Head",
+		"LeftShoulder": "LeftUpperArm",
+		"LeftUpperArm": "LeftLowerArm",
+		"LeftLowerArm": "LeftHand",
+		"LeftHand": "LeftMiddleProximal",
+		"RightShoulder": "RightUpperArm",
+		"RightUpperArm": "RightLowerArm",
+		"RightLowerArm": "RightHand",
+		"RightHand": "RightMiddleProximal",
+		"LeftUpperLeg": "LeftLowerLeg",
+		"LeftLowerLeg": "LeftFoot",
+		"LeftFoot": "LeftToes",
+		"RightUpperLeg": "RightLowerLeg",
+		"RightLowerLeg": "RightFoot",
+		"RightFoot": "RightToes",
+	}
+
+	var bone_count: int = skel.get_bone_count()
+	var rest_dir: Array[Vector3] = []
+	rest_dir.resize(bone_count)
+
+	for idx: int in range(bone_count):
+		var bname: String = skel.get_bone_name(idx)
+		var dir: Vector3 = (global_rest[idx].basis * Vector3.UP).normalized()
+		if bname == "Head":
+			dir = Vector3.UP
+		elif primary_children.has(bname):
+			var child_name: String = str(primary_children[bname])
+			var c_idx: int = _find_bone_flexible(skel, child_name)
+			if c_idx < 0 and bname == "Chest":
+				c_idx = _find_bone_flexible(skel, "Neck")
+			if c_idx >= 0:
+				var diff: Vector3 = global_rest[c_idx].origin - global_rest[idx].origin
+				if diff.length_squared() > 0.000001:
+					dir = diff.normalized()
+			elif bname == "LeftHand" or bname == "RightHand":
+				var arm_name: String = "LeftLowerArm" if bname == "LeftHand" else "RightLowerArm"
+				var a_idx: int = _find_bone_flexible(skel, arm_name)
+				if a_idx >= 0:
+					var arm_diff: Vector3 = global_rest[idx].origin - global_rest[a_idx].origin
+					if arm_diff.length_squared() > 0.000001:
+						dir = arm_diff.normalized()
+			elif bname == "LeftFoot" or bname == "RightFoot":
+				dir = Vector3(0.0, 0.0, 1.0)
+		rest_dir[idx] = dir
+	return rest_dir
+
+
+static func _measure_foot_forward_z(skel: Skeleton3D, global_rest: Array[Transform3D]) -> float:
+	var sum_z: float = 0.0
+	var count: int = 0
+	for pair: Array in [["LeftFoot", "LeftToes"], ["RightFoot", "RightToes"]]:
+		var f_idx: int = _find_bone_flexible(skel, str(pair[0]))
+		var t_idx: int = _find_bone_flexible(skel, str(pair[1]))
+		if f_idx >= 0 and t_idx >= 0:
+			var diff: Vector3 = global_rest[t_idx].origin - global_rest[f_idx].origin
+			diff.y = 0.0
+			if diff.length_squared() > 0.0001:
+				sum_z += diff.normalized().z
+				count += 1
+	return (sum_z / float(count)) if count > 0 else 0.0
+
+
+static func _find_bone_flexible(skel: Skeleton3D, bone_name: String) -> int:
+	if skel == null or bone_name.is_empty():
+		return -1
+	var idx: int = skel.find_bone(bone_name)
+	if idx >= 0:
+		return idx
+	var target_low: String = bone_name.to_lower()
+	for i: int in range(skel.get_bone_count()):
+		var cur_low: String = skel.get_bone_name(i).to_lower()
+		if cur_low == target_low or cur_low.ends_with(":" + target_low):
+			return i
+	return -1
+
+
+static func _find_node_of_type(root: Node, type_name: String) -> Node:
+	if root.is_class(type_name):
+		return root
+	for c: Node in root.get_children():
+		var r: Node = _find_node_of_type(c, type_name)
+		if r != null:
+			return r
+	return null
 
 
 static func _get_topological_bone_order(skel: Skeleton3D) -> Array[int]:
@@ -451,6 +840,55 @@ static func _quat_from_to(from_v: Vector3, to_v: Vector3) -> Quaternion:
 		return Quaternion(axis.x, axis.y, axis.z, 0.0).normalized()
 	var c: Vector3 = u.cross(v)
 	return Quaternion(c.x, c.y, c.z, 1.0 + d).normalized()
+
+
+static func _peek_glb_info(path: String) -> Dictionary:
+	var empty_anims: Array[String] = []
+	var fail: Dictionary = {"valid": false, "has_meshes": false, "animations": empty_anims}
+	var lower: String = path.to_lower()
+	var parsed: Variant = null
+
+	if lower.ends_with(".gltf"):
+		var raw_text: String = FileAccess.get_file_as_string(path)
+		if raw_text.is_empty():
+			raw_text = FileAccess.get_file_as_string(ProjectSettings.globalize_path(path))
+		if raw_text.is_empty():
+			return fail
+		parsed = JSON.parse_string(raw_text)
+	else:
+		var bytes: PackedByteArray = FileAccess.get_file_as_bytes(path)
+		if bytes.is_empty():
+			bytes = FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(path))
+		if bytes.size() < 20:
+			return fail
+		if bytes.decode_u32(0) != GLB_MAGIC or bytes.decode_u32(16) != GLB_CHUNK_JSON:
+			return fail
+		var json_len: int = int(bytes.decode_u32(12))
+		if json_len <= 0 or 20 + json_len > bytes.size():
+			return fail
+		var json_str: String = bytes.slice(20, 20 + json_len).get_string_from_utf8()
+		parsed = JSON.parse_string(json_str)
+
+	if not (parsed is Dictionary):
+		return fail
+	var gltf_dict: Dictionary = parsed as Dictionary
+	var has_meshes: bool = false
+	if gltf_dict.has("meshes") and gltf_dict["meshes"] is Array:
+		has_meshes = not (gltf_dict["meshes"] as Array).is_empty()
+
+	var anim_names: Array[String] = []
+	if gltf_dict.has("animations") and gltf_dict["animations"] is Array:
+		for anim_v: Variant in (gltf_dict["animations"] as Array):
+			if anim_v is Dictionary:
+				var nm: String = str((anim_v as Dictionary).get("name", "")).strip_edges()
+				if not nm.is_empty() and nm != "RESET" and not anim_names.has(nm):
+					anim_names.append(nm)
+
+	return {
+		"valid": true,
+		"has_meshes": has_meshes,
+		"animations": anim_names,
+	}
 
 
 static func _parse_stickman_tres_text(file_path: String) -> Dictionary:
@@ -595,6 +1033,11 @@ static func _scan_res_models_dir(res_dir: String, results: Array[ModelEntry], se
 				var lower: String = clean_name.to_lower()
 				if lower.ends_with(".glb") or lower.ends_with(".gltf") or lower.ends_with(".tscn") or lower.ends_with(".scn"):
 					var res_path: String = res_dir.path_join(clean_name)
+					if lower.ends_with(".glb") or lower.ends_with(".gltf"):
+						var info: Dictionary = _peek_glb_info(res_path)
+						if bool(info.get("valid", false)) and not bool(info.get("has_meshes", true)):
+							item = dir.get_next()
+							continue
 					_add_model_entry(results, seen_ids, res_path, clean_name.get_basename(), res_path, false, false)
 		item = dir.get_next()
 	dir.list_dir_end()
@@ -611,12 +1054,22 @@ static func _scan_external_models_dir(abs_dir: String, results: Array[ModelEntry
 			var lower: String = item.to_lower()
 			if lower.ends_with(".glb") or lower.ends_with(".gltf"):
 				var full_path: String = abs_dir.path_join(item)
+				var info: Dictionary = _peek_glb_info(full_path)
+				if bool(info.get("valid", false)) and not bool(info.get("has_meshes", true)):
+					item = dir.get_next()
+					continue
 				_add_model_entry(results, seen_ids, full_path, "[Mod] %s" % item.get_basename(), full_path, false, true)
 		item = dir.get_next()
 	dir.list_dir_end()
 
 
-static func _scan_anims_dir(dir_path: String, results: Array[AnimEntry], seen_ids: Dictionary, is_res_dir: bool) -> void:
+static func _scan_anims_dir(
+	dir_path: String,
+	results: Array[AnimEntry],
+	seen_ids: Dictionary,
+	is_res_dir: bool,
+	only_glb: bool
+) -> void:
 	var dir := DirAccess.open(dir_path)
 	if dir == null:
 		return
@@ -629,11 +1082,34 @@ static func _scan_anims_dir(dir_path: String, results: Array[AnimEntry], seen_id
 				clean_name = clean_name.trim_suffix(".remap")
 			if not clean_name.ends_with(".import"):
 				var lower: String = clean_name.to_lower()
-				if lower.ends_with(".tres") or lower.ends_with(".res"):
-					var full_path: String = dir_path.path_join(clean_name)
+				var full_path: String = dir_path.path_join(clean_name)
+				if lower.ends_with(".glb") or lower.ends_with(".gltf"):
+					_add_glb_anim_entries(results, seen_ids, full_path)
+				elif not only_glb and (lower.ends_with(".tres") or lower.ends_with(".res")):
 					_add_anim_entry(results, seen_ids, full_path)
 		item = dir.get_next()
 	dir.list_dir_end()
+
+
+static func _add_glb_anim_entries(results: Array[AnimEntry], seen_ids: Dictionary, path: String) -> void:
+	var info: Dictionary = _peek_glb_info(path)
+	if not bool(info.get("valid", false)):
+		return
+	var base_name: String = path.get_file().get_basename()
+	var anims: Array = info.get("animations", []) as Array
+	for clip_v: Variant in anims:
+		var clip_name: String = str(clip_v)
+		var entry_id: String = "extglb:%s::%s" % [path, clip_name]
+		if seen_ids.has(entry_id):
+			continue
+		seen_ids[entry_id] = true
+		var entry := AnimEntry.new()
+		entry.id = entry_id
+		entry.display_name = "[GLB] %s: %s" % [base_name, clip_name]
+		entry.source_kind = "glb"
+		entry.anim_name = clip_name
+		entry.file_path = path
+		results.append(entry)
 
 
 static func _add_anim_entry(results: Array[AnimEntry], seen_ids: Dictionary, path: String) -> void:

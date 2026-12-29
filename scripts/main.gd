@@ -171,6 +171,10 @@ func _update_form_badge() -> void:
 		if shot_id.begins_with("model:"):
 			var native_name: String = shot_id.substr(6)
 			form_label = native_name if rig.get_native_animation_names().has(native_name) else "Auto"
+		elif shot_id.begins_with("extglb:"):
+			var payload: String = shot_id.substr(7)
+			var sep_idx: int = payload.rfind("::")
+			form_label = payload.substr(sep_idx + 2) if sep_idx >= 0 else payload.get_file().get_basename()
 		elif shot_id.begins_with("ext:"):
 			form_label = shot_id.substr(4).get_file().get_basename()
 			for ext: CharacterLibrary.AnimEntry in available_external_anims:

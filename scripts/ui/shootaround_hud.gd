@@ -208,6 +208,8 @@ func populate_settings(
 			item_idx += 1
 
 		for ext: CharacterLibrary.AnimEntry in external_anims:
+			if ext.source_kind == "glb" and ext.file_path == active_model_id:
+				continue
 			opt.add_item(ext.display_name, item_idx)
 			opt.set_item_metadata(item_idx, ext.id)
 			item_idx += 1
@@ -709,7 +711,7 @@ func _build_settings_drawer(parent: Control) -> void:
 	outer.add_child(footer)
 
 	var hint := Label.new()
-	hint.text = "Drop .glb in assets/characters/ or mods/characters/  •  .tres in assets/animations/ or mods/animations/"
+	hint.text = "Drop .glb models in assets/characters/ or mods/characters/  •  .glb/.tres/.res anims in assets/animations/ or mods/animations/"
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hint.add_theme_font_size_override("font_size", 10)

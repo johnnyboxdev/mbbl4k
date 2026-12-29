@@ -282,6 +282,23 @@ func _resolve_slot(slot_key: String, anim_id: String, is_looping: bool, anim_roo
 				return true
 		return false
 
+	if anim_id.begins_with("extglb:"):
+		var payload: String = anim_id.substr(7)
+		var sep_idx: int = payload.rfind("::")
+		if sep_idx < 0:
+			return false
+		var glb_path: String = payload.substr(0, sep_idx)
+		var clip_name: String = payload.substr(sep_idx + 2)
+		var retargeted_glb: Animation = CharacterLibrary.load_and_retarget_glb_clip(glb_path, clip_name, _model_skel, anim_root, is_looping)
+		if retargeted_glb != null and _custom_lib != null:
+			var err_glb: Error = _custom_lib.add_animation(StringName(slot_key), retargeted_glb)
+			if err_glb == OK:
+				var lib_name_glb: String = "%s/%s" % [String(CUSTOM_ANIM_LIB_NAME), slot_key]
+				_slot_resolved[slot_key] = lib_name_glb
+				_slot_has_hip_jump[slot_key] = CharacterLibrary.animation_has_vertical_hip_motion(retargeted_glb, _model_skel)
+				return true
+		return false
+
 	return false
 
 
