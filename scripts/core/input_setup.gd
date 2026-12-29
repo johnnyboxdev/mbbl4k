@@ -131,6 +131,13 @@ func _setup_default_actions() -> void:
 		_joy_btn(JOY_BUTTON_BACK),
 	])
 
+	# Toggle Settings & Animation Lab (F2 / Escape / Gamepad Start)
+	_ensure_action("toggle_settings", [
+		_key(KEY_F2),
+		_key(KEY_ESCAPE),
+		_joy_btn(JOY_BUTTON_START),
+	])
+
 
 func _ensure_action(action_name: StringName, events: Array[InputEvent], deadzone: float = 0.2) -> void:
 	if not InputMap.has_action(action_name):

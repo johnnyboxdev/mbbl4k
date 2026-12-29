@@ -1,0 +1,61 @@
+class_name GameSettings
+extends RefCounted
+## Persistent user settings stored in user://mbbl4k_settings.cfg via ConfigFile.
+
+const SETTINGS_PATH: String = "user://mbbl4k_settings.cfg"
+
+
+static func get_defaults() -> Dictionary:
+	return {
+		"model_id": "res://assets/characters/adam.glb",
+		"anim_jumpshot": "model:Jumper_Longbomb",
+		"anim_idle_ball": "model:Idle_Ready",
+		"anim_idle_offball": "model:Idle_Offball",
+		"anim_move": "",
+		"anim_finish": "",
+		"shot_anim_speed": 1.0,
+		"jumpshot_pack_idx": 0,
+		"camera_mode": 0,
+		"fullscreen": false,
+	}
+
+
+static func load_settings() -> Dictionary:
+	var data: Dictionary = get_defaults()
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) != OK:
+		return data
+
+	data["model_id"] = str(cfg.get_value("character", "model_id", data["model_id"]))
+	data["anim_jumpshot"] = str(cfg.get_value("character", "anim_jumpshot", data["anim_jumpshot"]))
+	data["anim_idle_ball"] = str(cfg.get_value("character", "anim_idle_ball", data["anim_idle_ball"]))
+	data["anim_idle_offball"] = str(cfg.get_value("character", "anim_idle_offball", data["anim_idle_offball"]))
+	data["anim_move"] = str(cfg.get_value("character", "anim_move", data["anim_move"]))
+	data["anim_finish"] = str(cfg.get_value("character", "anim_finish", data["anim_finish"]))
+	data["shot_anim_speed"] = clampf(float(cfg.get_value("character", "shot_anim_speed", data["shot_anim_speed"])), 0.5, 2.0)
+
+	data["jumpshot_pack_idx"] = maxi(int(cfg.get_value("gameplay", "jumpshot_pack_idx", data["jumpshot_pack_idx"])), 0)
+	data["camera_mode"] = clampi(int(cfg.get_value("gameplay", "camera_mode", data["camera_mode"])), 0, 1)
+	data["fullscreen"] = bool(cfg.get_value("gameplay", "fullscreen", data["fullscreen"]))
+	return data
+
+
+static func save_settings(data: Dictionary) -> void:
+	var defaults: Dictionary = get_defaults()
+	var cfg := ConfigFile.new()
+
+	cfg.set_value("character", "model_id", str(data.get("model_id", defaults["model_id"])))
+	cfg.set_value("character", "anim_jumpshot", str(data.get("anim_jumpshot", defaults["anim_jumpshot"])))
+	cfg.set_value("character", "anim_idle_ball", str(data.get("anim_idle_ball", defaults["anim_idle_ball"])))
+	cfg.set_value("character", "anim_idle_offball", str(data.get("anim_idle_offball", defaults["anim_idle_offball"])))
+	cfg.set_value("character", "anim_move", str(data.get("anim_move", defaults["anim_move"])))
+	cfg.set_value("character", "anim_finish", str(data.get("anim_finish", defaults["anim_finish"])))
+	cfg.set_value("character", "shot_anim_speed", clampf(float(data.get("shot_anim_speed", defaults["shot_anim_speed"])), 0.5, 2.0))
+
+	cfg.set_value("gameplay", "jumpshot_pack_idx", maxi(int(data.get("jumpshot_pack_idx", defaults["jumpshot_pack_idx"])), 0))
+	cfg.set_value("gameplay", "camera_mode", clampi(int(data.get("camera_mode", defaults["camera_mode"])), 0, 1))
+	cfg.set_value("gameplay", "fullscreen", bool(data.get("fullscreen", defaults["fullscreen"])))
+
+	var err: Error = cfg.save(SETTINGS_PATH)
+	if err != OK:
+		push_warning("GameSettings: Failed to save settings to %s (err %d)" % [SETTINGS_PATH, err])

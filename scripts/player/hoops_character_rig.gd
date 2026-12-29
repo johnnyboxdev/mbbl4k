@@ -42,100 +42,345 @@ var _walk_cycle: float = 0.0
 var _idle_breath: float = 0.0
 
 
-## Blender-exported character (Godot humanoid skeleton). If missing, the procedural rig is used.
-const MODEL_PATH: String = "res://assets/characters/adam.glb"
-const ANIM_IDLE: String = "Idle_Ready"
-const ANIM_IDLE_OFFBALL: String = "Idle_Offball"
-const ANIM_JUMPER: String = "Jumper_Longbomb"
+const DEFAULT_MODEL_PATH: String = "res://assets/characters/adam.glb"
+const FALLBACK_JUMPSHOT_EXT: String = "ext:res://assets/animations/jumpshot_stickman.tres"
+const CUSTOM_ANIM_LIB_NAME: StringName = &"custom"
 
+var active_model_id: String = ""
 var _model: Node3D
 var _model_skel: Skeleton3D
 var _model_anim: AnimationPlayer
+var _custom_lib: AnimationLibrary
+var _native_anim_names: Array[String] = []
+var _slot_resolved: Dictionary = {}
+var _slot_has_hip_jump: Dictionary = {}
+var _shot_anim_speed: float = 1.0
+var _preview_timer: float = 0.0
 var _model_prev_state: int = -1
+var _last_anim_has_ball: bool = true
 
 
 func _ready() -> void:
 	_build_athletic_rig()
-	_try_load_model()
+	# Load default model for standalone scene runs; main.gd can swap via set_character_model().
+	if ResourceLoader.exists(DEFAULT_MODEL_PATH):
+		var default_entry := CharacterLibrary.ModelEntry.new()
+		default_entry.id = DEFAULT_MODEL_PATH
+		default_entry.display_name = DEFAULT_MODEL_PATH.get_file().get_basename()
+		default_entry.path = DEFAULT_MODEL_PATH
+		if set_character_model(default_entry):
+			apply_animation_config(GameSettings.get_defaults())
 
 
-func _try_load_model() -> void:
-	if not ResourceLoader.exists(MODEL_PATH):
-		return
-	var scene := load(MODEL_PATH) as PackedScene
-	if scene == null:
-		return
-	var inst := scene.instantiate() as Node3D
+func set_character_model(entry: CharacterLibrary.ModelEntry) -> bool:
+	if _model != null:
+		remove_child(_model)
+		_model.queue_free()
+		_model = null
+	_model_skel = null
+	_model_anim = null
+	_custom_lib = null
+	_native_anim_names.clear()
+	_slot_resolved.clear()
+	_slot_has_hip_jump.clear()
+	_model_prev_state = -1
+	_preview_timer = 0.0
+
+	if entry == null or entry.is_procedural:
+		active_model_id = CharacterLibrary.PROCEDURAL_MODEL_ID
+		if pelvis != null:
+			pelvis.visible = true
+		return true
+
+	var inst: Node3D = CharacterLibrary.instantiate_model(entry)
 	if inst == null:
-		return
+		push_warning("Rig: Could not load model '%s', falling back to procedural rig." % entry.id)
+		active_model_id = CharacterLibrary.PROCEDURAL_MODEL_ID
+		if pelvis != null:
+			pelvis.visible = true
+		return false
+
+	var skel := _find_node_of_type(inst, "Skeleton3D") as Skeleton3D
+	if skel == null:
+		push_warning("Rig: '%s' lacks Skeleton3D, falling back to procedural rig." % entry.id)
+		inst.queue_free()
+		active_model_id = CharacterLibrary.PROCEDURAL_MODEL_ID
+		if pelvis != null:
+			pelvis.visible = true
+		return false
+
 	# glTF characters face +Z; the game faces -Z.
 	inst.rotation.y = PI
 	add_child(inst)
 	_model = inst
-	_model_skel = _find_node_of_type(inst, "Skeleton3D") as Skeleton3D
+	_model_skel = skel
 	_model_anim = _find_node_of_type(inst, "AnimationPlayer") as AnimationPlayer
-	if _model_skel == null or _model_anim == null:
-		push_warning("Rig: %s lacks Skeleton3D/AnimationPlayer, using procedural rig." % MODEL_PATH)
-		inst.queue_free()
-		_model = null
-		return
+	if _model_anim == null:
+		_model_anim = AnimationPlayer.new()
+		_model_anim.name = "AnimationPlayer"
+		inst.add_child(_model_anim)
+		_model_anim.root_node = NodePath("..")
+
+	_native_anim_names.clear()
+	for anim_name_v: Variant in _model_anim.get_animation_list():
+		var anim_name: String = str(anim_name_v)
+		if anim_name == "RESET" or anim_name.begins_with("custom/"):
+			continue
+		_native_anim_names.append(anim_name)
+
+	if _model_anim.has_animation_library(CUSTOM_ANIM_LIB_NAME):
+		_model_anim.remove_animation_library(CUSTOM_ANIM_LIB_NAME)
+	_custom_lib = AnimationLibrary.new()
+	_model_anim.add_animation_library(CUSTOM_ANIM_LIB_NAME, _custom_lib)
+
 	if pelvis != null:
 		pelvis.visible = false
-	for anim_name in [ANIM_IDLE, ANIM_IDLE_OFFBALL]:
-		if _model_anim.has_animation(anim_name):
-			_model_anim.get_animation(anim_name).loop_mode = Animation.LOOP_LINEAR
-	print("Rig: imported model active. Animations: ", _model_anim.get_animation_list())
-	_play_model(ANIM_IDLE)
+	active_model_id = entry.id
+	print("Rig: loaded model '%s' (%d bones, %d embedded clips: %s)" % [
+		entry.display_name,
+		_model_skel.get_bone_count(),
+		_native_anim_names.size(),
+		str(_native_anim_names),
+	])
+	return true
+
+
+func get_native_animation_names() -> Array[String]:
+	return _native_anim_names.duplicate()
+
+
+func get_model_summary() -> String:
+	if _model == null or _model_skel == null:
+		return "Procedural 18-joint rig"
+	return "%d bones • %d embedded clips" % [_model_skel.get_bone_count(), _native_anim_names.size()]
+
+
+func is_using_imported_model() -> bool:
+	return _model != null
+
+
+func apply_animation_config(config: Dictionary) -> void:
+	_shot_anim_speed = clampf(float(config.get("shot_anim_speed", 1.0)), 0.5, 2.0)
+	if _model == null or _model_anim == null or _model_skel == null:
+		return
+
+	_slot_resolved.clear()
+	_slot_has_hip_jump.clear()
+	_model_prev_state = -1
+	_preview_timer = 0.0
+
+	if _model_anim.has_animation_library(CUSTOM_ANIM_LIB_NAME):
+		_model_anim.remove_animation_library(CUSTOM_ANIM_LIB_NAME)
+	_custom_lib = AnimationLibrary.new()
+	_model_anim.add_animation_library(CUSTOM_ANIM_LIB_NAME, _custom_lib)
+
+	var anim_root: Node = _model_anim.get_node_or_null(_model_anim.root_node)
+	if anim_root == null:
+		anim_root = _model
+
+	# 1. Idle (With Ball)
+	var idle_ball_id: String = str(config.get("anim_idle_ball", ""))
+	if not _resolve_slot("idle_ball", idle_ball_id, true, anim_root):
+		if _native_anim_names.has("Idle_Ready"):
+			_resolve_slot("idle_ball", "model:Idle_Ready", true, anim_root)
+		elif not _native_anim_names.is_empty():
+			_resolve_slot("idle_ball", "model:%s" % _native_anim_names[0], true, anim_root)
+
+	# 2. Idle (Off-Ball)
+	var idle_off_id: String = str(config.get("anim_idle_offball", ""))
+	if not _resolve_slot("idle_offball", idle_off_id, true, anim_root):
+		if _native_anim_names.has("Idle_Offball"):
+			_resolve_slot("idle_offball", "model:Idle_Offball", true, anim_root)
+		else:
+			var fallback_idle: String = str(_slot_resolved.get("idle_ball", ""))
+			if not fallback_idle.is_empty():
+				_slot_resolved["idle_offball"] = fallback_idle
+				_slot_has_hip_jump["idle_offball"] = bool(_slot_has_hip_jump.get("idle_ball", false))
+
+	# 3. Jump Shot Form
+	var shot_id: String = str(config.get("anim_jumpshot", ""))
+	if not _resolve_slot("jumpshot", shot_id, false, anim_root):
+		var resolved_fallback: bool = false
+		for candidate: String in ["Jumper_Longbomb", "Jumper_Sample"]:
+			if _native_anim_names.has(candidate):
+				resolved_fallback = _resolve_slot("jumpshot", "model:%s" % candidate, false, anim_root)
+				if resolved_fallback:
+					break
+		if not resolved_fallback:
+			for native_name: String in _native_anim_names:
+				if native_name.to_lower().find("jump") >= 0:
+					resolved_fallback = _resolve_slot("jumpshot", "model:%s" % native_name, false, anim_root)
+					if resolved_fallback:
+						break
+		if not resolved_fallback:
+			_resolve_slot("jumpshot", FALLBACK_JUMPSHOT_EXT, false, anim_root)
+
+	# 4. Move / Dribble (Optional)
+	var move_id: String = str(config.get("anim_move", ""))
+	if not move_id.is_empty():
+		_resolve_slot("move", move_id, true, anim_root)
+
+	# 5. Layup / Dunk Finish (Optional)
+	var finish_id: String = str(config.get("anim_finish", ""))
+	if not finish_id.is_empty():
+		_resolve_slot("finish", finish_id, false, anim_root)
+
+	# Switch immediately to the active idle animation so changes are visible right away.
+	var initial_idle: String = str(_slot_resolved.get("idle_ball" if _last_anim_has_ball else "idle_offball", ""))
+	if initial_idle.is_empty():
+		initial_idle = str(_slot_resolved.get("idle_ball", ""))
+	_model.position.y = 0.0
+	if not initial_idle.is_empty():
+		_play_model(initial_idle, 0.12, 1.0, true)
+
+
+func preview_slot(slot_key: String) -> void:
+	if _model == null or _model_anim == null:
+		return
+	var resolved: String = str(_slot_resolved.get(slot_key, ""))
+	if resolved.is_empty():
+		if slot_key == "finish":
+			resolved = str(_slot_resolved.get("jumpshot", ""))
+		elif slot_key == "move":
+			resolved = str(_slot_resolved.get("idle_ball", ""))
+	if resolved.is_empty() or not _model_anim.has_animation(resolved):
+		return
+
+	var anim_obj: Animation = _model_anim.get_animation(resolved)
+	var speed: float = _shot_anim_speed if slot_key == "jumpshot" else 1.0
+	_model.position.y = 0.0
+	_model_anim.play(resolved, 0.06, speed)
+	_model_anim.seek(0.0, true)
+	var anim_len: float = anim_obj.length if anim_obj != null else 0.75
+	_preview_timer = clampf(anim_len / maxf(speed, 0.25) + 0.12, 0.45, 2.5)
+
+
+func _resolve_slot(slot_key: String, anim_id: String, is_looping: bool, anim_root: Node) -> bool:
+	if anim_id.is_empty() or _model_anim == null or _model_skel == null:
+		return false
+
+	if anim_id.begins_with("model:"):
+		var native_name: String = anim_id.substr(6)
+		if _model_anim.has_animation(native_name):
+			var anim_obj: Animation = _model_anim.get_animation(native_name)
+			if anim_obj != null:
+				anim_obj.loop_mode = Animation.LOOP_LINEAR if is_looping else Animation.LOOP_NONE
+				_slot_resolved[slot_key] = native_name
+				_slot_has_hip_jump[slot_key] = CharacterLibrary.animation_has_vertical_hip_motion(anim_obj, _model_skel)
+				return true
+		return false
+
+	if anim_id.begins_with("ext:"):
+		var file_path: String = anim_id.substr(4)
+		var retargeted: Animation = CharacterLibrary.load_and_retarget_animation(file_path, _model_skel, anim_root, is_looping)
+		if retargeted != null and _custom_lib != null:
+			var err: Error = _custom_lib.add_animation(StringName(slot_key), retargeted)
+			if err == OK:
+				var lib_name: String = "%s/%s" % [String(CUSTOM_ANIM_LIB_NAME), slot_key]
+				_slot_resolved[slot_key] = lib_name
+				_slot_has_hip_jump[slot_key] = CharacterLibrary.animation_has_vertical_hip_motion(retargeted, _model_skel)
+				return true
+		return false
+
+	return false
 
 
 func _find_node_of_type(root: Node, type_name: String) -> Node:
 	if root.is_class(type_name):
 		return root
-	for c in root.get_children():
-		var r := _find_node_of_type(c, type_name)
+	for c: Node in root.get_children():
+		var r: Node = _find_node_of_type(c, type_name)
 		if r != null:
 			return r
 	return null
 
 
-func _play_model(anim_name: String) -> void:
-	if _model_anim == null or not _model_anim.has_animation(anim_name):
+func _play_model(anim_name: String, blend: float = 0.12, speed: float = 1.0, force_restart: bool = false) -> void:
+	if _model_anim == null or anim_name.is_empty() or not _model_anim.has_animation(anim_name):
 		return
-	if _model_anim.current_animation == anim_name and _model_anim.is_playing():
+	if not force_restart and _model_anim.current_animation == anim_name and _model_anim.is_playing():
 		return
-	_model_anim.play(anim_name, 0.12)
+	_model_anim.play(anim_name, blend, speed)
 
 
-func _update_model(anim: Dictionary) -> void:
+func _update_model(delta: float, anim: Dictionary) -> void:
+	if _model_anim == null or _model == null:
+		return
+	_last_anim_has_ball = bool(anim.get("has_ball", true))
+	if _preview_timer > 0.0:
+		_preview_timer = maxf(_preview_timer - delta, 0.0)
+		return
+
 	var state: int = int(anim.get("state", 0))
+	var jump_y: float = float(anim.get("jump_y", 0.0))
 	var in_shot: bool = state == HoopsPlayer.PlayerState.JUMP_SHOT_GATHER \
 		or state == HoopsPlayer.PlayerState.JUMP_SHOT_FOLLOWTHROUGH
+	var in_finish: bool = state == HoopsPlayer.PlayerState.LAYUP_DRIVE \
+		or state == HoopsPlayer.PlayerState.DUNK_DRIVE
+
 	if in_shot:
-		# Restart the clip only when a new shot begins.
+		var shot_anim: String = str(_slot_resolved.get("jumpshot", ""))
 		if _model_prev_state != HoopsPlayer.PlayerState.JUMP_SHOT_GATHER \
 				and _model_prev_state != HoopsPlayer.PlayerState.JUMP_SHOT_FOLLOWTHROUGH:
-			if _model_anim.has_animation(ANIM_JUMPER):
-				_model_anim.play(ANIM_JUMPER, 0.08)
+			if not shot_anim.is_empty():
+				_play_model(shot_anim, 0.08, _shot_anim_speed, true)
 				_model_anim.seek(0.0, true)
+		_model.position.y = 0.0 if bool(_slot_has_hip_jump.get("jumpshot", false)) else jump_y
+	elif in_finish:
+		var has_custom_finish: bool = _slot_resolved.has("finish") and not str(_slot_resolved["finish"]).is_empty()
+		var finish_slot_key: String = "finish" if has_custom_finish else "jumpshot"
+		var finish_anim: String = str(_slot_resolved.get(finish_slot_key, ""))
+		if _model_prev_state != HoopsPlayer.PlayerState.LAYUP_DRIVE \
+				and _model_prev_state != HoopsPlayer.PlayerState.DUNK_DRIVE:
+			if not finish_anim.is_empty():
+				_play_model(finish_anim, 0.08, 1.0, true)
+				_model_anim.seek(0.0, true)
+		_model.position.y = 0.0 if bool(_slot_has_hip_jump.get(finish_slot_key, false)) else jump_y
 	else:
-		var want: String = ANIM_IDLE if bool(anim.get("has_ball", true)) else ANIM_IDLE_OFFBALL
-		if not _model_anim.has_animation(want):
-			want = ANIM_IDLE
-		if _model_anim.current_animation != want or not _model_anim.is_playing():
-			_play_model(want)
+		_model.position.y = 0.0
+		var horiz_speed: float = float(anim.get("horiz_speed", 0.0))
+		var move_anim: String = str(_slot_resolved.get("move", ""))
+		if horiz_speed > 0.35 and not move_anim.is_empty():
+			_play_model(move_anim, 0.12, 1.0)
+		else:
+			var want_key: String = "idle_ball" if _last_anim_has_ball else "idle_offball"
+			var want_anim: String = str(_slot_resolved.get(want_key, ""))
+			if want_anim.is_empty():
+				want_anim = str(_slot_resolved.get("idle_ball", ""))
+			_play_model(want_anim, 0.12, 1.0)
 	_model_prev_state = state
 
 
-func _bone_world(bone_name: String) -> Vector3:
+func _find_bone_flexible(bone_name: String) -> int:
+	if _model_skel == null:
+		return -1
 	var idx: int = _model_skel.find_bone(bone_name)
+	if idx >= 0:
+		return idx
+	var target_low: String = bone_name.to_lower()
+	for i: int in range(_model_skel.get_bone_count()):
+		var cur_low: String = _model_skel.get_bone_name(i).to_lower()
+		if cur_low == target_low or cur_low.ends_with(":" + target_low) or cur_low.ends_with(target_low):
+			return i
+	return -1
+
+
+func _bone_world(bone_name: String) -> Vector3:
+	var idx: int = _find_bone_flexible(bone_name)
 	if idx < 0:
-		return global_position
+		return global_position + Vector3(0.0, 1.1, -0.25)
 	return _model_skel.global_transform * _model_skel.get_bone_global_pose(idx).origin
 
 
 func _hand_world(side: String) -> Vector3:
-	var wrist: Vector3 = _bone_world(side + "Hand")
-	var knuckle: Vector3 = _bone_world(side + "MiddleProximal")
+	var wrist_idx: int = _find_bone_flexible(side + "Hand")
+	if wrist_idx < 0:
+		return global_position + Vector3(0.25 if side == "Right" else -0.25, 1.1, -0.3)
+	var wrist: Vector3 = _model_skel.global_transform * _model_skel.get_bone_global_pose(wrist_idx).origin
+	var knuckle_idx: int = _find_bone_flexible(side + "MiddleProximal")
+	if knuckle_idx < 0:
+		return wrist
+	var knuckle: Vector3 = _model_skel.global_transform * _model_skel.get_bone_global_pose(knuckle_idx).origin
 	return wrist.lerp(knuckle, 0.6)
 
 
@@ -170,7 +415,7 @@ func get_shooting_hand_world_pos() -> Vector3:
 
 func update_pose(delta: float, anim: Dictionary) -> void:
 	if _model != null:
-		_update_model(anim)
+		_update_model(delta, anim)
 		return
 	if pelvis == null:
 		return

@@ -81,6 +81,7 @@ var camera_ref: Camera3D
 
 var state: PlayerState = PlayerState.FREE_MOVE
 var has_ball: bool = true
+var input_blocked: bool = false
 var active_jumpshot_idx: int = 0
 var dribble_hand: float = 1.0 ## +1.0 = Right hand, -1.0 = Left hand
 var _gravity: float = 9.8
@@ -169,10 +170,28 @@ func setup(court: BarangayCourt, ball: Basketball, cam: Camera3D) -> void:
 	jumpshot_pack_changed.emit(get_active_jumpshot())
 
 
+func get_rig() -> HoopsCharacterRig:
+	return _rig
+
+
 func get_active_jumpshot() -> JumpShotData:
 	if jumpshot_packs.is_empty():
 		return JumpShotData.new()
 	return jumpshot_packs[active_jumpshot_idx % jumpshot_packs.size()]
+
+
+func set_jumpshot_pack_index(idx: int) -> void:
+	if jumpshot_packs.is_empty():
+		return
+	active_jumpshot_idx = clampi(idx, 0, jumpshot_packs.size() - 1)
+	jumpshot_pack_changed.emit(get_active_jumpshot())
+
+
+func get_jumpshot_pack_names() -> Array[String]:
+	var names: Array[String] = []
+	for pack: JumpShotData in jumpshot_packs:
+		names.append(pack.display_name if pack != null else "Unnamed Pack")
+	return names
 
 
 func give_ball_immediately() -> void:
@@ -195,6 +214,8 @@ func get_meter_anchor_world_pos() -> Vector3:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if input_blocked:
+		return
 	if event.is_action_pressed("reset_ball"):
 		give_ball_immediately()
 	elif event.is_action_pressed("pass_ball"):
@@ -219,6 +240,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _physics_process(delta: float) -> void:
 	if court_ref == null or ball_ref == null:
+		return
+
+	if input_blocked:
+		_update_procedural_rig(delta)
+		_update_controlled_ball(delta)
 		return
 
 	# Decay 2K14 locomotion & impact juice timers smoothly

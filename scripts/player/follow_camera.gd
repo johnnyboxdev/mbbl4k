@@ -11,6 +11,7 @@ enum CameraMode {
 }
 
 var mode: CameraMode = CameraMode.CAM_2K
+var input_blocked: bool = false
 var player_ref: HoopsPlayer
 var court_ref: BarangayCourt
 var ball_ref: Basketball
@@ -26,7 +27,12 @@ func setup(player: HoopsPlayer, court: BarangayCourt, ball: Basketball) -> void:
 	ball_ref = ball
 	fov = 52.0
 	current = true
-	camera_mode_changed.emit("2K CAM")
+	camera_mode_changed.emit("2K CAM" if mode == CameraMode.CAM_2K else "BROADCAST CAM")
+
+
+func set_camera_mode(new_mode: CameraMode) -> void:
+	mode = new_mode
+	camera_mode_changed.emit("2K CAM" if mode == CameraMode.CAM_2K else "BROADCAST CAM")
 
 
 func add_shake(amount: float) -> void:
@@ -34,13 +40,13 @@ func add_shake(amount: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if input_blocked:
+		return
 	if event.is_action_pressed("toggle_camera"):
 		if mode == CameraMode.CAM_2K:
-			mode = CameraMode.CAM_BROADCAST
-			camera_mode_changed.emit("BROADCAST CAM")
+			set_camera_mode(CameraMode.CAM_BROADCAST)
 		else:
-			mode = CameraMode.CAM_2K
-			camera_mode_changed.emit("2K CAM")
+			set_camera_mode(CameraMode.CAM_2K)
 
 
 func _process(delta: float) -> void:
