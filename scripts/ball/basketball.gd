@@ -132,6 +132,12 @@ func set_controlled_transform(world_pos: Vector3, spin_delta: Vector3 = Vector3.
 		rotate_z(spin_delta.z)
 
 
+func set_controlled_pose(world_pos: Vector3, world_basis: Basis) -> void:
+	global_position = world_pos
+	if world_basis.determinant() != 0.0:
+		global_transform.basis = world_basis.orthonormalized()
+
+
 func launch_shot(start_pos: Vector3, plan: ShotSolver.ShotPlan, hoop: BasketballHoop) -> void:
 	hoop_ref = hoop
 	active_plan = plan

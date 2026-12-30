@@ -8,6 +8,10 @@ const PROCEDURAL_MODEL_ID: String = "__procedural__"
 const STICKMAN_SOURCE_SPACE: String = "stickman_world_x_mirrored"
 const GLB_MAGIC: int = 0x46546C67 # "glTF"
 const GLB_CHUNK_JSON: int = 0x4E4F534A # "JSON"
+const BALL_ANCHOR_NAME: String = "MBBL4K_BallAnchor"
+const BALL_BONE_CANDIDATES: Array[String] = ["Ball_Bone", "MBBL4K_Ball_Bone", "Ball", "Basketball"]
+const BALL_NODE_CANDIDATES: Array[String] = ["MBBL4K_Basketball", "MBBL4K_Ball_Socket"]
+const DRIBBLE_NAME_TOKENS: Array[String] = ["dribble", "crossover", "hesi", "behind", "btb", "inandout"]
 
 const LIMB_ALIGN_BONES: Array[String] = [
 	"LeftUpperArm",
@@ -226,8 +230,277 @@ static func load_and_retarget_glb_clip(
 		is_looping_slot,
 		"%s::%s" % [glb_path.get_file(), clip_name]
 	)
+	if out_anim != null:
+		var glb_info: Dictionary = _peek_glb_info(glb_path)
+		var markers_by_clip: Dictionary = glb_info.get("markers_by_clip", {}) as Dictionary
+		var clip_markers: Dictionary = _lookup_clip_markers(markers_by_clip, clip_name)
+		if not clip_markers.is_empty():
+			out_anim.set_meta("mbbl4k_markers", clip_markers)
 	src_inst.free()
 	return out_anim
+
+
+static func peek_glb_markers(path: String) -> Dictionary:
+	if path.is_empty():
+		return {}
+	var lower: String = path.to_lower()
+	if not lower.ends_with(".glb") and not lower.ends_with(".gltf"):
+		return {}
+	var info: Dictionary = _peek_glb_info(path)
+	return (info.get("markers_by_clip", {}) as Dictionary).duplicate(true)
+
+
+static func find_ball_bone(skel: Skeleton3D) -> int:
+	if skel == null:
+		return -1
+	for cand: String in BALL_BONE_CANDIDATES:
+		var idx: int = _find_bone_flexible(skel, cand)
+		if idx >= 0:
+			return idx
+	return -1
+
+
+static func _track_position_range(anim: Animation, track_idx: int) -> float:
+	if anim == null or track_idx < 0 or track_idx >= anim.get_track_count():
+		return 0.0
+	if anim.track_get_type(track_idx) != Animation.TYPE_POSITION_3D:
+		return 0.0
+	var key_count: int = anim.track_get_key_count(track_idx)
+	if key_count < 2:
+		return 0.0
+	var min_v := Vector3(INF, INF, INF)
+	var max_v := Vector3(-INF, -INF, -INF)
+	var saw_vec: bool = false
+	for k: int in range(key_count):
+		var v: Variant = anim.track_get_key_value(track_idx, k)
+		if v is Vector3:
+			var p: Vector3 = v as Vector3
+			min_v.x = minf(min_v.x, p.x)
+			min_v.y = minf(min_v.y, p.y)
+			min_v.z = minf(min_v.z, p.z)
+			max_v.x = maxf(max_v.x, p.x)
+			max_v.y = maxf(max_v.y, p.y)
+			max_v.z = maxf(max_v.z, p.z)
+			saw_vec = true
+	if not saw_vec:
+		return 0.0
+	return (max_v - min_v).length()
+
+
+static func native_animation_has_ball_bone_motion(anim: Animation, skel: Skeleton3D) -> bool:
+	if anim == null or skel == null:
+		return false
+	var ball_idx: int = find_ball_bone(skel)
+	if ball_idx < 0:
+		return false
+	var ball_name: String = skel.get_bone_name(ball_idx)
+	var motion_scale: float = maxf(skel.motion_scale, 0.001)
+	for i: int in range(anim.get_track_count()):
+		if anim.track_get_type(i) != Animation.TYPE_POSITION_3D:
+			continue
+		var track_bone: String = _extract_bone_name(anim.track_get_path(i))
+		if track_bone == ball_name or _find_bone_flexible(skel, track_bone) == ball_idx:
+			if _track_position_range(anim, i) * motion_scale > 0.015:
+				return true
+	return false
+
+
+static func analyze_dribble_clip(anim: Animation, skel: Skeleton3D, clip_name: String) -> Dictionary:
+	var empty_bounce: Array[float] = []
+	var empty_peak: Array[float] = []
+	if anim == null:
+		return {
+			"is_dribble": false,
+			"has_ball_track": false,
+			"ball_source": "",
+			"hand": 1.0,
+			"bounce_times": empty_bounce,
+			"peak_times": empty_peak,
+			"markers": {},
+			"length": 0.05,
+		}
+
+	var anim_len: float = maxf(anim.length, 0.05)
+	var has_ball_track: bool = bool(anim.get_meta("mbbl4k_has_ball_track", false))
+	var ball_source: String = str(anim.get_meta("mbbl4k_ball_source", ""))
+	var raw_markers: Variant = anim.get_meta("mbbl4k_markers", {})
+	var markers: Dictionary = (raw_markers as Dictionary).duplicate(true) if raw_markers is Dictionary else {}
+
+	var lower_name: String = clip_name.to_lower()
+	var has_bounce_marker: bool = markers.has("bounce_low") and markers["bounce_low"] is Array and not (markers["bounce_low"] as Array).is_empty()
+	var is_dribble: bool = has_bounce_marker
+	if not is_dribble:
+		for token: String in DRIBBLE_NAME_TOKENS:
+			if lower_name.contains(token):
+				is_dribble = true
+				break
+
+	var bounce_times: Array[float] = _normalize_marker_times(markers.get("bounce_low", []), anim_len)
+	var peak_times: Array[float] = _normalize_marker_times(markers.get("hand_peak", []), anim_len)
+
+	var hand: float = 1.0
+	var has_explicit_hand: bool = false
+	var mentions_left: bool = lower_name.contains("_left") or lower_name.contains("left") or lower_name.ends_with("_l") or lower_name.contains("_l_")
+	var mentions_right: bool = lower_name.contains("_right") or lower_name.contains("right") or lower_name.ends_with("_r") or lower_name.contains("_r_")
+	if mentions_left and not mentions_right:
+		hand = -1.0
+		has_explicit_hand = true
+	elif mentions_right and not mentions_left:
+		hand = 1.0
+		has_explicit_hand = true
+
+	if is_dribble and skel != null and (bounce_times.is_empty() or peak_times.is_empty() or not has_explicit_hand):
+		var sample_count: int = 24
+		var bone_count: int = skel.get_bone_count()
+		var r_hand_idx: int = _find_bone_flexible(skel, "RightHand")
+		var l_hand_idx: int = _find_bone_flexible(skel, "LeftHand")
+		if r_hand_idx >= 0 or l_hand_idx >= 0:
+			var topo: Array[int] = _get_topological_bone_order(skel)
+			var rest_local_q: Array[Quaternion] = []
+			var rest_local_pos: Array[Vector3] = []
+			rest_local_q.resize(bone_count)
+			rest_local_pos.resize(bone_count)
+			for i: int in range(bone_count):
+				var lr: Transform3D = skel.get_bone_rest(i)
+				rest_local_q[i] = lr.basis.get_rotation_quaternion().normalized()
+				rest_local_pos[i] = lr.origin
+
+			var rot_tracks: Dictionary = {}
+			var pos_tracks: Dictionary = {}
+			for i: int in range(anim.get_track_count()):
+				var ttype: Animation.TrackType = anim.track_get_type(i)
+				if ttype != Animation.TYPE_ROTATION_3D and ttype != Animation.TYPE_POSITION_3D:
+					continue
+				var bname: String = _extract_bone_name(anim.track_get_path(i))
+				if bname.is_empty():
+					continue
+				var b_idx: int = _find_bone_flexible(skel, bname)
+				if b_idx < 0:
+					continue
+				if ttype == Animation.TYPE_ROTATION_3D and not rot_tracks.has(b_idx):
+					rot_tracks[b_idx] = i
+				elif ttype == Animation.TYPE_POSITION_3D and not pos_tracks.has(b_idx):
+					pos_tracks[b_idx] = i
+
+			var motion_scale: float = maxf(skel.motion_scale, 0.001)
+			var r_ys: Array[float] = []
+			var l_ys: Array[float] = []
+			r_ys.resize(sample_count)
+			l_ys.resize(sample_count)
+
+			for s: int in range(sample_count):
+				var st: float = (float(s) / float(sample_count)) * anim_len
+				var g_rot: Array[Quaternion] = []
+				var g_pos: Array[Vector3] = []
+				g_rot.resize(bone_count)
+				g_pos.resize(bone_count)
+				for idx: int in topo:
+					var q_l: Quaternion = rest_local_q[idx]
+					if rot_tracks.has(idx):
+						q_l = anim.rotation_track_interpolate(int(rot_tracks[idx]), st).normalized()
+					var p_l: Vector3 = rest_local_pos[idx]
+					if pos_tracks.has(idx):
+						p_l = anim.position_track_interpolate(int(pos_tracks[idx]), st) * motion_scale
+					var parent_idx: int = skel.get_bone_parent(idx)
+					if parent_idx < 0:
+						g_rot[idx] = q_l
+						g_pos[idx] = p_l
+					else:
+						g_rot[idx] = (g_rot[parent_idx] * q_l).normalized()
+						g_pos[idx] = g_pos[parent_idx] + (Basis(g_rot[parent_idx]) * p_l)
+				r_ys[s] = g_pos[r_hand_idx].y if r_hand_idx >= 0 else 0.0
+				l_ys[s] = g_pos[l_hand_idx].y if l_hand_idx >= 0 else 0.0
+
+			var r_range: float = _array_range(r_ys) if r_hand_idx >= 0 else -1.0
+			var l_range: float = _array_range(l_ys) if l_hand_idx >= 0 else -1.0
+			if not has_explicit_hand:
+				hand = 1.0 if r_range >= l_range else -1.0
+
+			var use_ys: Array[float] = r_ys if (hand > 0.0 and r_hand_idx >= 0) else l_ys
+			if hand < 0.0 and l_hand_idx < 0:
+				use_ys = r_ys
+			var max_i: int = 0
+			var min_i: int = 0
+			var max_y: float = -INF
+			var min_y: float = INF
+			for s: int in range(sample_count):
+				if use_ys[s] > max_y:
+					max_y = use_ys[s]
+					max_i = s
+				if use_ys[s] < min_y:
+					min_y = use_ys[s]
+					min_i = s
+			var best_range: float = max_y - min_y
+
+			if peak_times.is_empty():
+				peak_times.append((float(max_i) / float(sample_count)) * anim_len if best_range >= 0.03 else 0.0)
+			if bounce_times.is_empty():
+				var low_t: float = (float(min_i) / float(sample_count)) * anim_len if best_range >= 0.03 else fposmod(peak_times[0] + anim_len * 0.5, anim_len)
+				var gap: float = minf(fposmod(low_t - peak_times[0], anim_len), fposmod(peak_times[0] - low_t, anim_len))
+				if gap < anim_len * 0.15:
+					low_t = fposmod(peak_times[0] + anim_len * 0.5, anim_len)
+				bounce_times.append(low_t)
+	elif is_dribble:
+		if peak_times.is_empty():
+			peak_times.append(0.0)
+		if bounce_times.is_empty():
+			bounce_times.append(fposmod(peak_times[0] + anim_len * 0.5, anim_len))
+
+	bounce_times.sort()
+	peak_times.sort()
+	return {
+		"is_dribble": is_dribble,
+		"has_ball_track": has_ball_track,
+		"ball_source": ball_source,
+		"hand": hand,
+		"bounce_times": bounce_times,
+		"peak_times": peak_times,
+		"markers": markers,
+		"length": anim_len,
+	}
+
+
+static func _lookup_clip_markers(markers_by_clip: Dictionary, clip_name: String) -> Dictionary:
+	if markers_by_clip.is_empty() or clip_name.is_empty():
+		return {}
+	if markers_by_clip.has(clip_name) and markers_by_clip[clip_name] is Dictionary:
+		return (markers_by_clip[clip_name] as Dictionary).duplicate(true)
+	var low: String = clip_name.to_lower()
+	for k_v: Variant in markers_by_clip.keys():
+		var k: String = str(k_v)
+		if k.to_lower() == low and markers_by_clip[k_v] is Dictionary:
+			return (markers_by_clip[k_v] as Dictionary).duplicate(true)
+	return {}
+
+
+static func _normalize_marker_times(raw_times: Variant, anim_len: float) -> Array[float]:
+	var out: Array[float] = []
+	if not (raw_times is Array):
+		return out
+	var max_t: float = maxf(anim_len - 0.0005, 0.0)
+	for tv: Variant in (raw_times as Array):
+		if tv is float or tv is int:
+			var t: float = clampf(float(tv), 0.0, max_t)
+			var dup: bool = false
+			for existing: float in out:
+				if absf(existing - t) < 0.001:
+					dup = true
+					break
+			if not dup:
+				out.append(t)
+	out.sort()
+	return out
+
+
+static func _array_range(vals: Array[float]) -> float:
+	if vals.is_empty():
+		return 0.0
+	var lo: float = INF
+	var hi: float = -INF
+	for v: float in vals:
+		lo = minf(lo, v)
+		hi = maxf(hi, v)
+	return hi - lo
 
 
 static func animation_has_vertical_hip_motion(anim: Animation, skel: Skeleton3D) -> bool:
@@ -401,11 +674,13 @@ static func _retarget_skeleton_animation(
 	var src_rest_dir: Array[Vector3] = _compute_bone_rest_dirs(src_skel, src_global_rest)
 	var dst_rest_dir: Array[Vector3] = _compute_bone_rest_dirs(dst_skel, dst_global_rest)
 
+	var src_ball_bone_idx: int = find_ball_bone(src_skel)
+
 	# Map target bones to source bones flexibly (exact, case-insensitive, or mixamorig: suffix).
 	var dst_to_src: Dictionary = {}
 	for d_idx: int in range(dst_count):
 		var s_idx: int = _find_bone_flexible(src_skel, dst_skel.get_bone_name(d_idx))
-		if s_idx >= 0:
+		if s_idx >= 0 and s_idx != src_ball_bone_idx:
 			dst_to_src[d_idx] = s_idx
 
 	# Only flip 180° around +Y if both skeletons have unambiguous opposite foot-forward directions.
@@ -434,15 +709,39 @@ static func _retarget_skeleton_animation(
 		if src_d.angle_to(dst_d) > align_threshold:
 			align_rest[d_idx] = _quat_from_to(dst_d, src_d)
 
-	# Index source animation tracks by source bone index.
+	# Index source animation tracks by source bone index, and check legacy ball node tracks.
 	var src_rot_tracks: Dictionary = {}
 	var src_pos_tracks: Dictionary = {}
+	var src_ball_node_pos_track: int = -1
+	var src_ball_node_rot_track: int = -1
+	var src_ball_node_path: String = ""
 	var times: Array[float] = []
 	for i: int in range(src_anim.get_track_count()):
 		var ttype: Animation.TrackType = src_anim.track_get_type(i)
 		if ttype != Animation.TYPE_ROTATION_3D and ttype != Animation.TYPE_POSITION_3D:
 			continue
-		var s_idx: int = _find_bone_flexible(src_skel, _extract_bone_name(src_anim.track_get_path(i)))
+		var raw_path: NodePath = src_anim.track_get_path(i)
+		var bone_part: String = _extract_bone_name(raw_path)
+		if bone_part.is_empty():
+			var leaf_low: String = _extract_node_leaf_name(raw_path).to_lower()
+			var is_ball_node: bool = false
+			for cand: String in BALL_NODE_CANDIDATES:
+				if leaf_low == cand.to_lower():
+					is_ball_node = true
+					break
+			if is_ball_node:
+				if ttype == Animation.TYPE_POSITION_3D and src_ball_node_pos_track < 0 and _track_position_range(src_anim, i) > 0.015:
+					src_ball_node_pos_track = i
+					src_ball_node_path = String(raw_path)
+					for k: int in range(src_anim.track_get_key_count(i)):
+						_append_unique_time(times, src_anim.track_get_key_time(i, k))
+				elif ttype == Animation.TYPE_ROTATION_3D and src_ball_node_rot_track < 0:
+					if src_ball_node_path.is_empty() or String(raw_path) == src_ball_node_path:
+						src_ball_node_rot_track = i
+						src_ball_node_path = String(raw_path)
+			continue
+
+		var s_idx: int = _find_bone_flexible(src_skel, bone_part)
 		if s_idx < 0:
 			continue
 		if ttype == Animation.TYPE_ROTATION_3D and not src_rot_tracks.has(s_idx):
@@ -452,14 +751,7 @@ static func _retarget_skeleton_animation(
 		else:
 			continue
 		for k: int in range(src_anim.track_get_key_count(i)):
-			var kt: float = src_anim.track_get_key_time(i, k)
-			var exists: bool = false
-			for existing_t: float in times:
-				if absf(existing_t - kt) < 0.0005:
-					exists = true
-					break
-			if not exists:
-				times.append(kt)
+			_append_unique_time(times, src_anim.track_get_key_time(i, k))
 
 	if times.is_empty():
 		return null
@@ -500,6 +792,26 @@ static func _retarget_skeleton_animation(
 
 	var src_motion_scale: float = maxf(src_skel.motion_scale, 0.001)
 	var dst_motion_scale: float = maxf(dst_skel.motion_scale, 0.001)
+
+	var ball_source_mode: String = ""
+	if src_ball_bone_idx >= 0 and src_pos_tracks.has(src_ball_bone_idx):
+		if _track_position_range(src_anim, int(src_pos_tracks[src_ball_bone_idx])) * src_motion_scale > 0.015:
+			ball_source_mode = "bone"
+	if ball_source_mode.is_empty() and src_ball_node_pos_track >= 0:
+		ball_source_mode = "node"
+
+	var ball_pos_track: int = -1
+	var ball_rot_track: int = -1
+	var dst_unit_scale: float = maxf(dst_skel.global_transform.basis.get_scale().y, 0.0001) if dst_skel.is_inside_tree() else 1.0
+	var local_ball_r: float = Basketball.BALL_RADIUS / dst_unit_scale
+	if not ball_source_mode.is_empty():
+		var anchor_path: String = BALL_ANCHOR_NAME if (skel_rel_path.is_empty() or skel_rel_path == ".") else ("%s/%s" % [skel_rel_path, BALL_ANCHOR_NAME])
+		ball_pos_track = out_anim.add_track(Animation.TYPE_POSITION_3D)
+		out_anim.track_set_path(ball_pos_track, NodePath(anchor_path))
+		out_anim.track_set_interpolation_type(ball_pos_track, Animation.INTERPOLATION_LINEAR)
+		ball_rot_track = out_anim.add_track(Animation.TYPE_ROTATION_3D)
+		out_anim.track_set_path(ball_rot_track, NodePath(anchor_path))
+		out_anim.track_set_interpolation_type(ball_rot_track, Animation.INTERPOLATION_LINEAR)
 
 	for t: float in times:
 		var g_src_pose: Array[Quaternion] = []
@@ -549,12 +861,41 @@ static func _retarget_skeleton_animation(
 			var dst_hips_meters: Vector3 = dst_rest_local_pos[dst_hips_idx] + delta_m
 			out_anim.position_track_insert_key(dst_hips_pos_track, t, dst_hips_meters / dst_motion_scale)
 
-	print("CharacterLibrary: glb_retarget '%s' (%d/%d bones matched, %d keys, facing_flip=%s)" % [
+		if not ball_source_mode.is_empty():
+			var ball_pos_src := Vector3.ZERO
+			var ball_rot_src := Quaternion.IDENTITY
+			if ball_source_mode == "bone":
+				ball_pos_src = g_src_pos[src_ball_bone_idx]
+				ball_rot_src = g_src_pose[src_ball_bone_idx]
+			else:
+				ball_pos_src = src_anim.position_track_interpolate(src_ball_node_pos_track, t)
+				if src_ball_node_rot_track >= 0:
+					ball_rot_src = src_anim.rotation_track_interpolate(src_ball_node_rot_track, t).normalized()
+
+			var p_aligned: Vector3 = facing_basis * ball_pos_src
+			var y_above: float = maxf(p_aligned.y - Basketball.BALL_RADIUS, 0.0)
+			var ball_dst := Vector3(
+				p_aligned.x * height_ratio,
+				maxf(local_ball_r, local_ball_r + y_above * height_ratio),
+				p_aligned.z * height_ratio
+			)
+			var rot_dst: Quaternion = (facing_rot * ball_rot_src * facing_inv).normalized()
+			out_anim.position_track_insert_key(ball_pos_track, t, ball_dst)
+			out_anim.rotation_track_insert_key(ball_rot_track, t, rot_dst)
+
+	if not ball_source_mode.is_empty():
+		out_anim.set_meta("mbbl4k_has_ball_track", true)
+		out_anim.set_meta("mbbl4k_ball_source", "anchor")
+	else:
+		out_anim.set_meta("mbbl4k_has_ball_track", false)
+
+	print("CharacterLibrary: glb_retarget '%s' (%d/%d bones matched, %d keys, facing_flip=%s, ball_track=%s)" % [
 		source_label if not source_label.is_empty() else src_anim.resource_name,
 		dst_to_src.size(),
 		dst_count,
 		times.size(),
 		str(facing_rot != Quaternion.IDENTITY),
+		ball_source_mode if not ball_source_mode.is_empty() else "none",
 	])
 	return out_anim
 
@@ -844,7 +1185,12 @@ static func _quat_from_to(from_v: Vector3, to_v: Vector3) -> Quaternion:
 
 static func _peek_glb_info(path: String) -> Dictionary:
 	var empty_anims: Array[String] = []
-	var fail: Dictionary = {"valid": false, "has_meshes": false, "animations": empty_anims}
+	var fail: Dictionary = {
+		"valid": false,
+		"has_meshes": false,
+		"animations": empty_anims,
+		"markers_by_clip": {},
+	}
 	var lower: String = path.to_lower()
 	var parsed: Variant = null
 
@@ -884,11 +1230,89 @@ static func _peek_glb_info(path: String) -> Dictionary:
 				if not nm.is_empty() and nm != "RESET" and not anim_names.has(nm):
 					anim_names.append(nm)
 
+	var markers_by_clip: Dictionary = _extract_markers_from_gltf_dict(gltf_dict)
 	return {
 		"valid": true,
 		"has_meshes": has_meshes,
 		"animations": anim_names,
+		"markers_by_clip": markers_by_clip,
 	}
+
+
+static func _extract_markers_from_gltf_dict(gltf_dict: Dictionary) -> Dictionary:
+	var out: Dictionary = {}
+	if gltf_dict.has("nodes") and gltf_dict["nodes"] is Array:
+		for node_v: Variant in (gltf_dict["nodes"] as Array):
+			if node_v is Dictionary:
+				var extras_v: Variant = (node_v as Dictionary).get("extras", null)
+				if extras_v is Dictionary:
+					_merge_markers_extra(out, extras_v as Dictionary)
+	if gltf_dict.has("scenes") and gltf_dict["scenes"] is Array:
+		for scene_v: Variant in (gltf_dict["scenes"] as Array):
+			if scene_v is Dictionary:
+				var extras_v: Variant = (scene_v as Dictionary).get("extras", null)
+				if extras_v is Dictionary:
+					_merge_markers_extra(out, extras_v as Dictionary)
+	if gltf_dict.has("extras") and gltf_dict["extras"] is Dictionary:
+		_merge_markers_extra(out, gltf_dict["extras"] as Dictionary)
+	return out
+
+
+static func _merge_markers_extra(target: Dictionary, extras: Dictionary) -> void:
+	if not extras.has("mbbl4k_markers_json"):
+		return
+	var raw_val: Variant = extras["mbbl4k_markers_json"]
+	var parsed: Variant = null
+	if raw_val is String:
+		if not (raw_val as String).strip_edges().is_empty():
+			parsed = JSON.parse_string(raw_val as String)
+	elif raw_val is Dictionary:
+		parsed = raw_val
+	if not (parsed is Dictionary):
+		return
+
+	var payload: Dictionary = parsed as Dictionary
+	for clip_k_v: Variant in payload.keys():
+		var clip_name: String = str(clip_k_v).strip_edges()
+		if clip_name.is_empty() or not (payload[clip_k_v] is Dictionary):
+			continue
+		var src_clip: Dictionary = payload[clip_k_v] as Dictionary
+		var dst_clip: Dictionary = target.get(clip_name, {}) as Dictionary
+		for marker_k_v: Variant in src_clip.keys():
+			var marker_name: String = str(marker_k_v).strip_edges()
+			if marker_name.is_empty() or not (src_clip[marker_k_v] is Array):
+				continue
+			var merged: Array[float] = []
+			if dst_clip.has(marker_name) and dst_clip[marker_name] is Array:
+				for ev: Variant in (dst_clip[marker_name] as Array):
+					if ev is float or ev is int:
+						_append_unique_time(merged, maxf(float(ev), 0.0))
+			for tv: Variant in (src_clip[marker_k_v] as Array):
+				if tv is float or tv is int:
+					_append_unique_time(merged, maxf(float(tv), 0.0))
+			merged.sort()
+			if not merged.is_empty():
+				dst_clip[marker_name] = merged
+		if not dst_clip.is_empty():
+			target[clip_name] = dst_clip
+
+
+static func _extract_node_leaf_name(track_path: NodePath) -> String:
+	var s: String = String(track_path)
+	var colon_idx: int = s.find(":")
+	if colon_idx >= 0:
+		s = s.substr(0, colon_idx)
+	var slash_idx: int = s.rfind("/")
+	if slash_idx >= 0:
+		s = s.substr(slash_idx + 1)
+	return s
+
+
+static func _append_unique_time(times: Array[float], kt: float) -> void:
+	for existing_t: float in times:
+		if absf(existing_t - kt) < 0.0005:
+			return
+	times.append(kt)
 
 
 static func _parse_stickman_tres_text(file_path: String) -> Dictionary:

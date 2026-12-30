@@ -362,7 +362,8 @@ func _tick_free_move(delta: float, rs_vec: Vector2) -> void:
 				hz *= 0.82
 			_prev_dribble_phase = _dribble_phase
 			_dribble_phase = fposmod(_dribble_phase + delta * hz, 1.0)
-			if _prev_dribble_phase < 0.5 and _dribble_phase >= 0.5:
+			var rig_drives_dribble_sfx: bool = _rig != null and (_rig.has_animated_ball_for_state(state) or _rig.is_clip_dribble_synced())
+			if not rig_drives_dribble_sfx and _prev_dribble_phase < 0.5 and _dribble_phase >= 0.5:
 				ball_ref.play_dribble_bounce_sfx(-6.0 if horiz_speed < 0.25 else -3.5)
 
 		# 1. Right Stick Pro-Stick (Flick = Dribble/Triple-Threat, Hold = Shot/Bank/Fade/Stepback/Layup/Dunk)
@@ -971,13 +972,26 @@ func _update_controlled_ball(delta: float) -> void:
 	if not has_ball or ball_ref == null:
 		return
 
+	if _rig != null and _rig.has_animated_ball_for_state(state):
+		ball_ref.set_controlled_pose(_rig.get_animated_ball_world_pos(), _rig.get_animated_ball_world_basis())
+		return
+
 	var base_pos: Vector3 = global_position + Vector3(0.0, _jump_offset_y, 0.0)
 	var b: Basis = global_transform.basis
 	var active_hand_world: Vector3 = _rig.get_right_hand_world_pos() if dribble_hand > 0.0 else _rig.get_left_hand_world_pos()
 
 	match state:
 		PlayerState.FREE_MOVE:
-			if _is_triple_threat:
+			if _rig != null and _rig.is_clip_dribble_synced():
+				var sync: Dictionary = _rig.get_clip_synced_dribble_state()
+				var sync_hand: float = float(sync.get("hand", dribble_hand))
+				var h_norm: float = clampf(float(sync.get("height_norm", 0.0)), 0.0, 1.0)
+				var hand_w: Vector3 = _rig.get_right_hand_world_pos() if sync_hand > 0.0 else _rig.get_left_hand_world_pos()
+				var floor_spot := Vector3(hand_w.x, Basketball.BALL_RADIUS, hand_w.z)
+				var palm_spot: Vector3 = hand_w + Vector3(0.0, -Basketball.BALL_RADIUS * 0.72, 0.0)
+				palm_spot.y = maxf(palm_spot.y, Basketball.BALL_RADIUS + 0.14)
+				ball_ref.set_controlled_transform(floor_spot.lerp(palm_spot, pow(h_norm, 0.72)), Vector3(-delta * 6.0, 0.0, 0.0))
+			elif _is_triple_threat:
 				ball_ref.set_controlled_transform(_rig.get_two_hand_ball_world_pos())
 			else:
 				var bounce_wave: float = absf(cos(_dribble_phase * PI))
@@ -1176,6 +1190,7 @@ func _build_collider_and_procedural_rig() -> void:
 	_rig = HoopsCharacterRig.new()
 	_rig.name = "CharacterRig"
 	add_child(_rig)
+	_rig.dribble_bounce_hit.connect(_on_rig_dribble_bounce_hit)
 
 	_foot_ring_mat = StandardMaterial3D.new()
 	_foot_ring_mat.albedo_color = Color(0.25, 0.85, 1.0, 0.72)
@@ -1197,6 +1212,15 @@ func _build_collider_and_procedural_rig() -> void:
 	ring_inst.position = Vector3(0.0, 0.022, 0.0)
 	ring_inst.scale = Vector3(1.0, 0.15, 1.0)
 	add_child(ring_inst)
+
+
+func _on_rig_dribble_bounce_hit() -> void:
+	if not has_ball or ball_ref == null:
+		return
+	if state != PlayerState.FREE_MOVE:
+		return
+	var horiz_speed: float = Vector2(velocity.x, velocity.z).length()
+	ball_ref.play_dribble_bounce_sfx(-6.0 if horiz_speed < 0.25 else -3.5)
 
 
 func _setup_audio() -> void:

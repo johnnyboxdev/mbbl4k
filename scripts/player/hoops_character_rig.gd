@@ -13,6 +13,9 @@ extends Node3D
 
 const PELVIS_STAND_Y: float = 0.96
 
+signal dribble_bounce_hit()
+signal anim_marker_reached(marker_name: String)
+
 # Skeleton joint hierarchy
 var pelvis: Node3D
 var spine_lower: Node3D
@@ -59,6 +62,18 @@ var _preview_timer: float = 0.0
 var _model_prev_state: int = -1
 var _last_anim_has_ball: bool = true
 
+var _active_model_path: String = ""
+var _model_markers_by_clip: Dictionary = {}
+var _ball_anchor: Node3D
+var _native_ball_bone_idx: int = -1
+var _slot_meta: Dictionary = {}
+var _active_slot_key: String = ""
+var _prev_anim_name: String = ""
+var _prev_anim_pos: float = -1.0
+var _prev_ball_y: float = 1.0
+var _prev_ball_vy: float = 0.0
+var _bounce_sfx_cooldown: float = 0.0
+
 
 func _ready() -> void:
 	_build_athletic_rig()
@@ -80,9 +95,20 @@ func set_character_model(entry: CharacterLibrary.ModelEntry) -> bool:
 	_model_skel = null
 	_model_anim = null
 	_custom_lib = null
+	_ball_anchor = null
+	_native_ball_bone_idx = -1
+	_active_model_path = ""
+	_model_markers_by_clip.clear()
 	_native_anim_names.clear()
 	_slot_resolved.clear()
 	_slot_has_hip_jump.clear()
+	_slot_meta.clear()
+	_active_slot_key = ""
+	_prev_anim_name = ""
+	_prev_anim_pos = -1.0
+	_prev_ball_y = 1.0
+	_prev_ball_vy = 0.0
+	_bounce_sfx_cooldown = 0.0
 	_model_prev_state = -1
 	_preview_timer = 0.0
 
@@ -114,6 +140,12 @@ func set_character_model(entry: CharacterLibrary.ModelEntry) -> bool:
 	add_child(inst)
 	_model = inst
 	_model_skel = skel
+	_ball_anchor = Node3D.new()
+	_ball_anchor.name = CharacterLibrary.BALL_ANCHOR_NAME
+	_model_skel.add_child(_ball_anchor)
+	_native_ball_bone_idx = CharacterLibrary.find_ball_bone(_model_skel)
+	_active_model_path = entry.path
+	_model_markers_by_clip = CharacterLibrary.peek_glb_markers(entry.path)
 	_model_anim = _find_node_of_type(inst, "AnimationPlayer") as AnimationPlayer
 	if _model_anim == null:
 		_model_anim = AnimationPlayer.new()
@@ -136,11 +168,12 @@ func set_character_model(entry: CharacterLibrary.ModelEntry) -> bool:
 	if pelvis != null:
 		pelvis.visible = false
 	active_model_id = entry.id
-	print("Rig: loaded model '%s' (%d bones, %d embedded clips: %s)" % [
+	print("Rig: loaded model '%s' (%d bones, %d embedded clips: %s, ball_bone=%d)" % [
 		entry.display_name,
 		_model_skel.get_bone_count(),
 		_native_anim_names.size(),
 		str(_native_anim_names),
+		_native_ball_bone_idx,
 	])
 	return true
 
@@ -166,6 +199,13 @@ func apply_animation_config(config: Dictionary) -> void:
 
 	_slot_resolved.clear()
 	_slot_has_hip_jump.clear()
+	_slot_meta.clear()
+	_active_slot_key = ""
+	_prev_anim_name = ""
+	_prev_anim_pos = -1.0
+	_prev_ball_y = 1.0
+	_prev_ball_vy = 0.0
+	_bounce_sfx_cooldown = 0.0
 	_model_prev_state = -1
 	_preview_timer = 0.0
 
@@ -196,6 +236,7 @@ func apply_animation_config(config: Dictionary) -> void:
 			if not fallback_idle.is_empty():
 				_slot_resolved["idle_offball"] = fallback_idle
 				_slot_has_hip_jump["idle_offball"] = bool(_slot_has_hip_jump.get("idle_ball", false))
+				_slot_meta["idle_offball"] = (_slot_meta.get("idle_ball", {}) as Dictionary).duplicate(true)
 
 	# 3. Jump Shot Form
 	var shot_id: String = str(config.get("anim_jumpshot", ""))
@@ -226,29 +267,38 @@ func apply_animation_config(config: Dictionary) -> void:
 		_resolve_slot("finish", finish_id, false, anim_root)
 
 	# Switch immediately to the active idle animation so changes are visible right away.
-	var initial_idle: String = str(_slot_resolved.get("idle_ball" if _last_anim_has_ball else "idle_offball", ""))
+	var initial_key: String = "idle_ball" if _last_anim_has_ball else "idle_offball"
+	var initial_idle: String = str(_slot_resolved.get(initial_key, ""))
 	if initial_idle.is_empty():
+		initial_key = "idle_ball"
 		initial_idle = str(_slot_resolved.get("idle_ball", ""))
 	_model.position.y = 0.0
 	if not initial_idle.is_empty():
+		_active_slot_key = initial_key
 		_play_model(initial_idle, 0.12, 1.0, true)
 
 
 func preview_slot(slot_key: String) -> void:
 	if _model == null or _model_anim == null:
 		return
+	var effective_slot: String = slot_key
 	var resolved: String = str(_slot_resolved.get(slot_key, ""))
 	if resolved.is_empty():
 		if slot_key == "finish":
+			effective_slot = "jumpshot"
 			resolved = str(_slot_resolved.get("jumpshot", ""))
 		elif slot_key == "move":
+			effective_slot = "idle_ball"
 			resolved = str(_slot_resolved.get("idle_ball", ""))
 	if resolved.is_empty() or not _model_anim.has_animation(resolved):
 		return
 
 	var anim_obj: Animation = _model_anim.get_animation(resolved)
-	var speed: float = _shot_anim_speed if slot_key == "jumpshot" else 1.0
+	var speed: float = _shot_anim_speed if effective_slot == "jumpshot" else 1.0
 	_model.position.y = 0.0
+	_active_slot_key = effective_slot
+	_prev_anim_name = ""
+	_prev_anim_pos = -1.0
 	_model_anim.play(resolved, 0.06, speed)
 	_model_anim.seek(0.0, true)
 	var anim_len: float = anim_obj.length if anim_obj != null else 0.75
@@ -265,8 +315,18 @@ func _resolve_slot(slot_key: String, anim_id: String, is_looping: bool, anim_roo
 			var anim_obj: Animation = _model_anim.get_animation(native_name)
 			if anim_obj != null:
 				anim_obj.loop_mode = Animation.LOOP_LINEAR if is_looping else Animation.LOOP_NONE
+				if CharacterLibrary.native_animation_has_ball_bone_motion(anim_obj, _model_skel):
+					anim_obj.set_meta("mbbl4k_has_ball_track", true)
+					anim_obj.set_meta("mbbl4k_ball_source", "native_bone")
+				else:
+					anim_obj.set_meta("mbbl4k_has_ball_track", false)
+					anim_obj.set_meta("mbbl4k_ball_source", "")
+				var native_markers: Dictionary = _lookup_model_markers(native_name)
+				if not native_markers.is_empty():
+					anim_obj.set_meta("mbbl4k_markers", native_markers)
 				_slot_resolved[slot_key] = native_name
 				_slot_has_hip_jump[slot_key] = CharacterLibrary.animation_has_vertical_hip_motion(anim_obj, _model_skel)
+				_slot_meta[slot_key] = CharacterLibrary.analyze_dribble_clip(anim_obj, _model_skel, native_name)
 				return true
 		return false
 
@@ -279,6 +339,7 @@ func _resolve_slot(slot_key: String, anim_id: String, is_looping: bool, anim_roo
 				var lib_name: String = "%s/%s" % [String(CUSTOM_ANIM_LIB_NAME), slot_key]
 				_slot_resolved[slot_key] = lib_name
 				_slot_has_hip_jump[slot_key] = CharacterLibrary.animation_has_vertical_hip_motion(retargeted, _model_skel)
+				_slot_meta[slot_key] = CharacterLibrary.analyze_dribble_clip(retargeted, _model_skel, file_path.get_file().get_basename())
 				return true
 		return false
 
@@ -296,10 +357,23 @@ func _resolve_slot(slot_key: String, anim_id: String, is_looping: bool, anim_roo
 				var lib_name_glb: String = "%s/%s" % [String(CUSTOM_ANIM_LIB_NAME), slot_key]
 				_slot_resolved[slot_key] = lib_name_glb
 				_slot_has_hip_jump[slot_key] = CharacterLibrary.animation_has_vertical_hip_motion(retargeted_glb, _model_skel)
+				_slot_meta[slot_key] = CharacterLibrary.analyze_dribble_clip(retargeted_glb, _model_skel, clip_name)
 				return true
 		return false
 
 	return false
+
+
+func _lookup_model_markers(clip_name: String) -> Dictionary:
+	if _model_markers_by_clip.is_empty() or clip_name.is_empty():
+		return {}
+	if _model_markers_by_clip.has(clip_name) and _model_markers_by_clip[clip_name] is Dictionary:
+		return (_model_markers_by_clip[clip_name] as Dictionary).duplicate(true)
+	var low: String = clip_name.to_lower()
+	for k_v: Variant in _model_markers_by_clip.keys():
+		if str(k_v).to_lower() == low and _model_markers_by_clip[k_v] is Dictionary:
+			return (_model_markers_by_clip[k_v] as Dictionary).duplicate(true)
+	return {}
 
 
 func _find_node_of_type(root: Node, type_name: String) -> Node:
@@ -326,6 +400,7 @@ func _update_model(delta: float, anim: Dictionary) -> void:
 	_last_anim_has_ball = bool(anim.get("has_ball", true))
 	if _preview_timer > 0.0:
 		_preview_timer = maxf(_preview_timer - delta, 0.0)
+		_tick_active_anim_sync(delta)
 		return
 
 	var state: int = int(anim.get("state", 0))
@@ -337,6 +412,7 @@ func _update_model(delta: float, anim: Dictionary) -> void:
 
 	if in_shot:
 		var shot_anim: String = str(_slot_resolved.get("jumpshot", ""))
+		_active_slot_key = "jumpshot"
 		if _model_prev_state != HoopsPlayer.PlayerState.JUMP_SHOT_GATHER \
 				and _model_prev_state != HoopsPlayer.PlayerState.JUMP_SHOT_FOLLOWTHROUGH:
 			if not shot_anim.is_empty():
@@ -347,6 +423,7 @@ func _update_model(delta: float, anim: Dictionary) -> void:
 		var has_custom_finish: bool = _slot_resolved.has("finish") and not str(_slot_resolved["finish"]).is_empty()
 		var finish_slot_key: String = "finish" if has_custom_finish else "jumpshot"
 		var finish_anim: String = str(_slot_resolved.get(finish_slot_key, ""))
+		_active_slot_key = finish_slot_key
 		if _model_prev_state != HoopsPlayer.PlayerState.LAYUP_DRIVE \
 				and _model_prev_state != HoopsPlayer.PlayerState.DUNK_DRIVE:
 			if not finish_anim.is_empty():
@@ -358,14 +435,192 @@ func _update_model(delta: float, anim: Dictionary) -> void:
 		var horiz_speed: float = float(anim.get("horiz_speed", 0.0))
 		var move_anim: String = str(_slot_resolved.get("move", ""))
 		if horiz_speed > 0.35 and not move_anim.is_empty():
+			_active_slot_key = "move"
 			_play_model(move_anim, 0.12, 1.0)
 		else:
 			var want_key: String = "idle_ball" if _last_anim_has_ball else "idle_offball"
 			var want_anim: String = str(_slot_resolved.get(want_key, ""))
 			if want_anim.is_empty():
+				want_key = "idle_ball"
 				want_anim = str(_slot_resolved.get("idle_ball", ""))
+			_active_slot_key = want_key
 			_play_model(want_anim, 0.12, 1.0)
 	_model_prev_state = state
+	_tick_active_anim_sync(delta)
+
+
+func _tick_active_anim_sync(delta: float) -> void:
+	_bounce_sfx_cooldown = maxf(_bounce_sfx_cooldown - delta, 0.0)
+	if _model_anim == null or not _model_anim.is_playing():
+		return
+	var cur_anim_name: String = _model_anim.current_animation
+	if cur_anim_name.is_empty() or not _model_anim.has_animation(cur_anim_name):
+		return
+	var anim_obj: Animation = _model_anim.get_animation(cur_anim_name)
+	var anim_len: float = maxf(anim_obj.length if anim_obj != null else 0.05, 0.05)
+	var cur_pos: float = _model_anim.current_animation_position
+	var meta: Dictionary = _slot_meta.get(_active_slot_key, {}) as Dictionary
+	var has_ball_track: bool = bool(meta.get("has_ball_track", false))
+
+	if _prev_anim_name != cur_anim_name or _prev_anim_pos < 0.0:
+		_prev_anim_name = cur_anim_name
+		_prev_anim_pos = cur_pos
+		_prev_ball_vy = 0.0
+		_prev_ball_y = get_animated_ball_world_pos().y if has_ball_track else 1.0
+		return
+
+	var markers: Dictionary = meta.get("markers", {}) as Dictionary
+	var has_explicit_bounce_marker: bool = markers.has("bounce_low") and markers["bounce_low"] is Array and not (markers["bounce_low"] as Array).is_empty()
+	var emitted_bounce_from_marker: bool = false
+
+	for mk_v: Variant in markers.keys():
+		var marker_name: String = str(mk_v)
+		var times_v: Variant = markers[mk_v]
+		if not (times_v is Array):
+			continue
+		for mt_v: Variant in (times_v as Array):
+			if (mt_v is float or mt_v is int) and _did_cross_time(_prev_anim_pos, cur_pos, float(mt_v), anim_len):
+				anim_marker_reached.emit(marker_name)
+				if marker_name == "bounce_low":
+					emitted_bounce_from_marker = true
+					if _bounce_sfx_cooldown <= 0.0:
+						dribble_bounce_hit.emit()
+						_bounce_sfx_cooldown = 0.10
+
+	if has_ball_track:
+		var cur_y: float = get_animated_ball_world_pos().y
+		var vy: float = (cur_y - _prev_ball_y) / maxf(delta, 0.001)
+		if not has_explicit_bounce_marker and not emitted_bounce_from_marker and _bounce_sfx_cooldown <= 0.0:
+			if _prev_ball_vy < -0.25 and vy >= -0.05 and minf(cur_y, _prev_ball_y) <= Basketball.BALL_RADIUS + 0.085:
+				dribble_bounce_hit.emit()
+				_bounce_sfx_cooldown = 0.14
+		_prev_ball_y = cur_y
+		_prev_ball_vy = vy
+	elif bool(meta.get("is_dribble", false)) and not has_explicit_bounce_marker:
+		var bounce_times: Array = meta.get("bounce_times", []) as Array
+		for bt_v: Variant in bounce_times:
+			if (bt_v is float or bt_v is int) and _did_cross_time(_prev_anim_pos, cur_pos, float(bt_v), anim_len):
+				if _bounce_sfx_cooldown <= 0.0:
+					dribble_bounce_hit.emit()
+					_bounce_sfx_cooldown = 0.10
+				break
+
+	_prev_anim_pos = cur_pos
+
+
+func _did_cross_time(prev_t: float, cur_t: float, target_t: float, anim_len: float) -> bool:
+	if cur_t >= prev_t:
+		return target_t > prev_t and target_t <= cur_t
+	return (target_t > prev_t and target_t <= anim_len) or (target_t >= 0.0 and target_t <= cur_t)
+
+
+func has_animated_ball_for_state(state: int) -> bool:
+	if _model == null:
+		return false
+	var meta: Dictionary = _slot_meta.get(_active_slot_key, {}) as Dictionary
+	if not bool(meta.get("has_ball_track", false)):
+		return false
+	if _preview_timer > 0.0:
+		return true
+	return state == HoopsPlayer.PlayerState.FREE_MOVE \
+		or state == HoopsPlayer.PlayerState.JUMP_SHOT_GATHER \
+		or state == HoopsPlayer.PlayerState.LAYUP_DRIVE \
+		or state == HoopsPlayer.PlayerState.DUNK_DRIVE
+
+
+func get_animated_ball_world_pos() -> Vector3:
+	var meta: Dictionary = _slot_meta.get(_active_slot_key, {}) as Dictionary
+	var ball_source: String = str(meta.get("ball_source", ""))
+	var pos: Vector3 = global_position + Vector3(0.0, 1.0, -0.3)
+	if ball_source == "native_bone" and _model_skel != null and _native_ball_bone_idx >= 0:
+		pos = _model_skel.global_transform * _model_skel.get_bone_global_pose(_native_ball_bone_idx).origin
+	elif _ball_anchor != null and _ball_anchor.is_inside_tree():
+		pos = _ball_anchor.global_position
+	pos.y = maxf(pos.y, Basketball.BALL_RADIUS)
+	return pos
+
+
+func get_animated_ball_world_basis() -> Basis:
+	var meta: Dictionary = _slot_meta.get(_active_slot_key, {}) as Dictionary
+	var ball_source: String = str(meta.get("ball_source", ""))
+	var b: Basis = Basis.IDENTITY
+	if ball_source == "native_bone" and _model_skel != null and _native_ball_bone_idx >= 0:
+		b = (_model_skel.global_transform.basis * _model_skel.get_bone_global_pose(_native_ball_bone_idx).basis)
+	elif _ball_anchor != null and _ball_anchor.is_inside_tree():
+		b = _ball_anchor.global_transform.basis
+	if b.determinant() == 0.0:
+		return Basis.IDENTITY
+	return b.orthonormalized()
+
+
+func is_clip_dribble_synced() -> bool:
+	if _model == null or _model_anim == null or not _model_anim.is_playing():
+		return false
+	var meta: Dictionary = _slot_meta.get(_active_slot_key, {}) as Dictionary
+	return bool(meta.get("is_dribble", false)) and not bool(meta.get("has_ball_track", false))
+
+
+func get_clip_synced_dribble_state() -> Dictionary:
+	var meta: Dictionary = _slot_meta.get(_active_slot_key, {}) as Dictionary
+	var hand: float = float(meta.get("hand", 1.0))
+	if _model_anim == null or not _model_anim.is_playing():
+		return {"height_norm": 1.0, "hand": hand}
+	var cur_anim_name: String = _model_anim.current_animation
+	var anim_obj: Animation = _model_anim.get_animation(cur_anim_name) if _model_anim.has_animation(cur_anim_name) else null
+	var anim_len: float = maxf(anim_obj.length if anim_obj != null else float(meta.get("length", 0.5)), 0.05)
+	var cur_pos: float = fposmod(_model_anim.current_animation_position, anim_len)
+
+	var events: Array[Dictionary] = []
+	for pt_v: Variant in (meta.get("peak_times", []) as Array):
+		if pt_v is float or pt_v is int:
+			events.append({"t": fposmod(float(pt_v), anim_len), "peak": true})
+	for bt_v: Variant in (meta.get("bounce_times", []) as Array):
+		if bt_v is float or bt_v is int:
+			events.append({"t": fposmod(float(bt_v), anim_len), "peak": false})
+
+	if events.is_empty():
+		events.append({"t": 0.0, "peak": true})
+		events.append({"t": anim_len * 0.5, "peak": false})
+	elif events.size() == 1:
+		var only_t: float = float(events[0]["t"])
+		var only_peak: bool = bool(events[0]["peak"])
+		events.append({"t": fposmod(only_t + anim_len * 0.5, anim_len), "peak": not only_peak})
+
+	events.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["t"]) < float(b["t"]))
+
+	var seg_i: int = events.size() - 1
+	for i: int in range(events.size() - 1):
+		if cur_pos >= float(events[i]["t"]) and cur_pos < float(events[i + 1]["t"]):
+			seg_i = i
+			break
+
+	var e0: Dictionary = events[seg_i]
+	var e1: Dictionary = events[(seg_i + 1) % events.size()]
+	var t0: float = float(e0["t"])
+	var t1: float = float(e1["t"])
+	var pos_eval: float = cur_pos
+	if seg_i == events.size() - 1:
+		t1 += anim_len
+		if cur_pos < float(events[0]["t"]):
+			pos_eval = cur_pos + anim_len
+
+	var u: float = clampf((pos_eval - t0) / maxf(t1 - t0, 0.0001), 0.0, 1.0)
+	var p0: bool = bool(e0["peak"])
+	var p1: bool = bool(e1["peak"])
+	var height_norm: float = 0.5
+	if p0 and not p1:
+		height_norm = sin((1.0 - u) * PI * 0.5)
+	elif not p0 and p1:
+		height_norm = sin(u * PI * 0.5)
+	elif not p0 and not p1:
+		height_norm = sin(u * PI)
+	else:
+		height_norm = 1.0 - sin(u * PI)
+
+	return {
+		"height_norm": clampf(height_norm, 0.0, 1.0),
+		"hand": hand,
+	}
 
 
 func _find_bone_flexible(bone_name: String) -> int:
