@@ -1,0 +1,33 @@
+{
+  "display_name": "Chef Quick Release",
+  "shooting_hand": "right",
+  "fps": 30,
+  "start_frame": 1,
+  "gather_frame": 5,
+  "set_point_frame": 11,
+  "release_frame": 14,
+  "follow_through_frame": 24,
+  "green_window_ms": 46,
+  "good_window_ms": 120,
+  "arc_clearance": 1.65,
+  "backspin": 18.0,
+  "jump_height": 0.48,
+  "ball_offset": [0.0, 0.075, -0.02],
+  "fadeaway_clip": "",
+  "stepback_clip": "",
+  "_multi_clip_example_note": "If one .glb holds multiple actions, remove root timing keys and use a 'clips' object like below:",
+  "clips": {
+    "Jumper_Longbomb": {
+      "display_name": "Longbomb High-Arc",
+      "shooting_hand": "right",
+      "release_frame": 18,
+      "arc_clearance": 1.75
+    },
+    "Jumper_Fade_R": {
+      "display_name": "Mamba Fade",
+      "shooting_hand": "right",
+      "release_frame": 20,
+      "green_window_ms": 40
+    }
+  }
+}

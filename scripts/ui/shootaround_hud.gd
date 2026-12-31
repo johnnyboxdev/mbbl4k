@@ -44,6 +44,7 @@ var _anim_options: Dictionary = {} ## slot_key -> OptionButton
 var _anim_preview_btns: Dictionary = {} ## slot_key -> Button
 var _shot_speed_slider: HSlider
 var _shot_speed_label: Label
+var _shot_timing_info_label: Label
 var _pack_option: OptionButton
 var _camera_option: OptionButton
 var _fullscreen_check: CheckButton
@@ -173,7 +174,8 @@ func populate_settings(
 	tts_voices: Array[Dictionary] = [],
 	commentary_status: String = "",
 	music_tracks: Array[Dictionary] = [],
-	music_status: String = ""
+	music_status: String = "",
+	shot_timing_summary: String = ""
 ) -> void:
 	if _settings_modal == null:
 		return
@@ -255,6 +257,8 @@ func populate_settings(
 	_shot_speed_slider.value = speed_val
 	_shot_speed_slider.editable = not is_procedural
 	_shot_speed_label.text = "%.2fx" % speed_val
+	if _shot_timing_info_label != null:
+		_shot_timing_info_label.text = shot_timing_summary
 
 	# 4. Gameplay & Display controls
 	_pack_option.clear()
@@ -746,6 +750,13 @@ func _build_settings_drawer(parent: Control) -> void:
 	_shot_speed_label.add_theme_color_override("font_color", Color(0.98, 0.80, 0.24))
 	speed_row.add_child(_shot_speed_label)
 	_anim_section_vbox.add_child(speed_row)
+
+	_shot_timing_info_label = Label.new()
+	_shot_timing_info_label.text = ""
+	_shot_timing_info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_shot_timing_info_label.add_theme_font_size_override("font_size", 11)
+	_shot_timing_info_label.add_theme_color_override("font_color", Color(0.68, 0.84, 0.98))
+	_anim_section_vbox.add_child(_shot_timing_info_label)
 
 	body.add_child(HSeparator.new())
 

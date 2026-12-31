@@ -118,6 +118,20 @@ var _rs_pending_sprinting: bool = false
 var _shot_from_right_stick: bool = false
 
 # Jump shot / Fadeaway / Stepback / Layup / Dunk state
+const BALL_GATHER_BLEND_SEC: float = 0.11
+const EARLY_RELEASE_CATCHUP_MAX_SEC: float = 0.24
+
+var _runtime_jumpshot: JumpShotData = JumpShotData.new()
+var _shot_raw_release_time: float = 0.5
+var _shot_uses_anim_timing: bool = false
+var _shot_input_released: bool = false
+var _shot_release_hold_time: float = 0.0
+var _shot_catchup_timer: float = 0.0
+var _shot_anim_speed_mult: float = 1.0
+var _shot_clamp_at_release: bool = false
+var _shot_ball_start_pos: Vector3 = Vector3.ZERO
+var _shot_ball_blend_t: float = 1.0
+
 var _shot_hold_time: float = 0.0
 var _shot_gather_speed: float = 0.0
 var _active_shot_kind: ShotSolver.ShotKind = ShotSolver.ShotKind.REGULAR
@@ -206,6 +220,12 @@ func give_ball_immediately() -> void:
 	_rs_pending = false
 	_fade_lean_side = 0.0
 	_shot_drift_vel = Vector3.ZERO
+	_shot_input_released = false
+	_shot_release_hold_time = 0.0
+	_shot_catchup_timer = 0.0
+	_shot_anim_speed_mult = 1.0
+	_shot_clamp_at_release = false
+	_shot_ball_blend_t = 1.0
 	shot_meter_changed.emit(false, 0.0, 0.65, 0.06, false)
 
 
@@ -522,6 +542,69 @@ func _begin_jump_shot_gather(
 	_shot_drift_vel = drift_vel
 	_fade_lean_side = lean_side
 	_jump_offset_y = 0.0
+	_shot_ball_start_pos = ball_ref.global_position if ball_ref != null else _rig.get_two_hand_ball_world_pos()
+	_shot_ball_blend_t = 0.0
+	_shot_input_released = false
+	_shot_release_hold_time = 0.0
+	_shot_catchup_timer = 0.0
+	_shot_anim_speed_mult = 1.0
+	_shot_clamp_at_release = false
+	_prepare_runtime_jumpshot(shot_kind)
+
+
+func _prepare_runtime_jumpshot(shot_kind: ShotSolver.ShotKind) -> void:
+	var base: JumpShotData = get_active_jumpshot()
+	_runtime_jumpshot.display_name = base.display_name
+	_runtime_jumpshot.description = base.description
+	_runtime_jumpshot.gather_time = base.gather_time
+	_runtime_jumpshot.peak_release_time = base.peak_release_time
+	_runtime_jumpshot.max_hold_time = base.max_hold_time
+	_runtime_jumpshot.green_window_ms = base.green_window_ms
+	_runtime_jumpshot.good_window_ms = base.good_window_ms
+	_runtime_jumpshot.jump_height = base.jump_height
+	_runtime_jumpshot.arc_clearance_above_rim = base.arc_clearance_above_rim
+	_runtime_jumpshot.ball_release_offset = base.ball_release_offset
+	_runtime_jumpshot.backspin_rad_sec = base.backspin_rad_sec
+	_runtime_jumpshot.base_name = base.base_name
+	_runtime_jumpshot.gather_dip_depth = base.gather_dip_depth
+	_runtime_jumpshot.sweep_sway_kick = base.sweep_sway_kick
+	_runtime_jumpshot.hop_gather = base.hop_gather
+	_runtime_jumpshot.release_name = base.release_name
+	_runtime_jumpshot.set_point_shoulder_x = base.set_point_shoulder_x
+	_runtime_jumpshot.elbow_tuck = base.elbow_tuck
+	_runtime_jumpshot.followthrough_hold = base.followthrough_hold
+
+	if _rig != null and _rig.has_shot_profile():
+		var prof: Dictionary = _rig.get_shot_profile_for_kind(shot_kind)
+		if bool(prof.get("valid", false)):
+			var rel_scaled: float = clampf(float(prof.get("release_time", base.peak_release_time)), 0.18, 1.80)
+			var len_scaled: float = maxf(float(prof.get("length", rel_scaled + 0.30)), rel_scaled + 0.10)
+			_runtime_jumpshot.peak_release_time = rel_scaled
+			_runtime_jumpshot.gather_time = clampf(float(prof.get("gather_time", base.gather_time)), 0.04, maxf(rel_scaled * 0.70, 0.06))
+			_runtime_jumpshot.max_hold_time = rel_scaled + 0.28
+			_runtime_jumpshot.followthrough_hold = clampf(len_scaled - rel_scaled, 0.22, 0.85)
+			_shot_raw_release_time = float(prof.get("raw_release_time", rel_scaled))
+			_shot_uses_anim_timing = true
+
+			var gw: float = float(prof.get("green_window_ms", -1.0))
+			if gw > 0.0:
+				_runtime_jumpshot.green_window_ms = gw
+			var gdw: float = float(prof.get("good_window_ms", -1.0))
+			if gdw > 0.0:
+				_runtime_jumpshot.good_window_ms = gdw
+			var ac: float = float(prof.get("arc_clearance", -1.0))
+			if ac > 0.0:
+				_runtime_jumpshot.arc_clearance_above_rim = ac
+			var bs: float = float(prof.get("backspin", -1.0))
+			if bs > 0.0:
+				_runtime_jumpshot.backspin_rad_sec = bs
+			var jh: float = float(prof.get("jump_height", -1.0))
+			if jh > 0.0:
+				_runtime_jumpshot.jump_height = jh
+			return
+
+	_shot_uses_anim_timing = false
+	_shot_raw_release_time = _runtime_jumpshot.peak_release_time
 
 
 func _start_crossover(target_hand: float, move_dir: Vector3) -> void:
@@ -732,12 +815,13 @@ func _is_in_rim_attack_zone(move_dir: Vector3) -> bool:
 
 
 func _tick_jump_shot_gather(delta: float, rs_vec: Vector2) -> void:
-	var js: JumpShotData = get_active_jumpshot()
-	_shot_hold_time += delta
+	var js: JumpShotData = _runtime_jumpshot
+	_shot_ball_blend_t = minf(_shot_ball_blend_t + delta / BALL_GATHER_BLEND_SEC, 1.0)
 
 	# Apply Stepback / Fadeaway aerial drift or standard set-shot braking!
+	var active_t: float = (_shot_hold_time + _shot_catchup_timer) if _shot_input_released else _shot_hold_time
 	if _shot_drift_vel.length_squared() > 0.01:
-		var drift_fade: float = clampf(1.0 - (_shot_hold_time / maxf(js.max_hold_time, 0.4)) * 0.65, 0.2, 1.0)
+		var drift_fade: float = clampf(1.0 - (active_t / maxf(js.max_hold_time, 0.4)) * 0.65, 0.2, 1.0)
 		velocity.x = _shot_drift_vel.x * drift_fade
 		velocity.z = _shot_drift_vel.z * drift_fade
 	else:
@@ -748,41 +832,81 @@ func _tick_jump_shot_gather(delta: float, rs_vec: Vector2) -> void:
 	global_position.y = 0.0
 	_face_hoop(delta * 18.0)
 
-	var still_holding: bool = (rs_vec.length() >= 0.30) if _shot_from_right_stick else Input.is_action_pressed("shoot")
+	if not _shot_input_released:
+		_shot_hold_time += delta
+		var still_holding: bool = (rs_vec.length() >= 0.30) if _shot_from_right_stick else Input.is_action_pressed("shoot")
 
-	# Quick Tap on X -> Pump Fake! (Right Stick holds already passed the flick threshold.)
-	if not _shot_from_right_stick and not still_holding and _shot_hold_time < PUMP_FAKE_MAX_HOLD:
-		_start_pump_fake()
-		return
+		# Quick Tap on X -> Pump Fake! (Right Stick holds already passed the flick threshold.)
+		if not _shot_from_right_stick and not still_holding and _shot_hold_time < PUMP_FAKE_MAX_HOLD:
+			_start_pump_fake()
+			return
 
-	if _shot_hold_time > js.gather_time:
-		var air_duration: float = maxf(js.max_hold_time - js.gather_time, 0.25)
-		var air_t: float = clampf((_shot_hold_time - js.gather_time) / air_duration, 0.0, 1.0)
-		_jump_offset_y = sin(air_t * PI) * js.jump_height
+		if _shot_hold_time > js.gather_time:
+			var air_duration: float = maxf(js.max_hold_time - js.gather_time, 0.25)
+			var air_t: float = clampf((_shot_hold_time - js.gather_time) / air_duration, 0.0, 1.0)
+			_jump_offset_y = sin(air_t * PI) * js.jump_height
+		else:
+			_jump_offset_y = 0.0
+
+		var show_meter: bool = _shot_from_right_stick or _shot_hold_time >= 0.085
+		var progress: float = clampf(_shot_hold_time / maxf(js.max_hold_time, 0.1), 0.0, 1.0)
+		var ideal_norm: float = clampf(js.peak_release_time / maxf(js.max_hold_time, 0.1), 0.1, 0.95)
+		var green_half_norm: float = clampf((js.green_window_ms * 0.001) / maxf(js.max_hold_time, 0.1), 0.02, 0.22)
+		var is_three: bool = court_ref.court_data.is_three_pointer(global_position)
+		shot_meter_changed.emit(show_meter, progress, ideal_norm, green_half_norm, is_three)
+
+		# Authentic 2K apex hang-time if holding past the animation's release cue.
+		if _shot_uses_anim_timing and _rig != null:
+			if _rig.get_active_anim_position() >= _shot_raw_release_time - 0.03:
+				_shot_anim_speed_mult = 0.22
+				_shot_clamp_at_release = true
+			else:
+				_shot_anim_speed_mult = 1.0
+				_shot_clamp_at_release = false
+		else:
+			_shot_anim_speed_mult = 1.0
+			_shot_clamp_at_release = false
+
+		if not still_holding or _shot_hold_time >= js.max_hold_time:
+			_shot_input_released = true
+			_shot_release_hold_time = _shot_hold_time
+			_shot_clamp_at_release = false
+			shot_meter_changed.emit(false, 0.0, 0.65, 0.05, is_three)
+			var anim_pos: float = _rig.get_active_anim_position() if _rig != null else _shot_raw_release_time
+			if not _shot_uses_anim_timing or anim_pos >= _shot_raw_release_time - 0.025:
+				_shot_anim_speed_mult = 1.0
+				_release_jump_shot(js, _shot_release_hold_time)
+			else:
+				# Early release catch-up: grade as Early now, briskly finish animation to fingertips!
+				_shot_catchup_timer = 0.0
+				_shot_anim_speed_mult = 1.40
 	else:
-		_jump_offset_y = 0.0
+		_shot_catchup_timer += delta
+		var visual_t: float = _shot_hold_time + _shot_catchup_timer
+		if visual_t > js.gather_time:
+			var air_duration_cu: float = maxf(js.max_hold_time - js.gather_time, 0.25)
+			var air_t_cu: float = clampf((visual_t - js.gather_time) / air_duration_cu, 0.0, 1.0)
+			_jump_offset_y = sin(air_t_cu * PI) * js.jump_height
+		else:
+			_jump_offset_y = 0.0
+		_shot_anim_speed_mult = 1.40
+		_shot_clamp_at_release = false
+		var cur_anim_pos: float = _rig.get_active_anim_position() if _rig != null else _shot_raw_release_time
+		if cur_anim_pos >= _shot_raw_release_time - 0.012 or _shot_catchup_timer >= EARLY_RELEASE_CATCHUP_MAX_SEC:
+			_release_jump_shot(js, _shot_release_hold_time)
 
-	var show_meter: bool = _shot_from_right_stick or _shot_hold_time >= 0.085
-	var progress: float = clampf(_shot_hold_time / js.max_hold_time, 0.0, 1.0)
-	var ideal_norm: float = clampf(js.peak_release_time / js.max_hold_time, 0.1, 0.95)
-	var green_half_norm: float = clampf((js.green_window_ms * 0.001) / js.max_hold_time, 0.02, 0.22)
-	var is_three: bool = court_ref.court_data.is_three_pointer(global_position)
-	shot_meter_changed.emit(show_meter, progress, ideal_norm, green_half_norm, is_three)
 
-	if not still_holding or _shot_hold_time >= js.max_hold_time:
-		_release_jump_shot(js)
-
-
-func _release_jump_shot(js: JumpShotData) -> void:
-	var release_world: Vector3 = ball_ref.global_position if ball_ref != null else _rig.get_shooting_hand_world_pos()
-	release_world.y = maxf(release_world.y, global_position.y + _jump_offset_y + 1.85)
+func _release_jump_shot(js: JumpShotData, graded_hold_time: float) -> void:
+	var fallback_release: Vector3 = _rig.get_shot_ball_world_pos(1.0, _active_shot_kind) if _rig != null else (global_position + Vector3(0.0, _jump_offset_y + 2.0, 0.0))
+	var release_world: Vector3 = ball_ref.global_position if ball_ref != null else fallback_release
+	release_world.y = maxf(release_world.y, Basketball.BALL_RADIUS + 0.15)
 
 	var plan: ShotSolver.ShotPlan = ShotSolver.evaluate_jump_shot(
 		release_world,
 		global_position,
 		court_ref.court_data,
 		js,
-		_shot_hold_time,
+		graded_hold_time,
 		_shot_gather_speed,
 		_gravity,
 		_active_shot_kind
@@ -790,6 +914,9 @@ func _release_jump_shot(js: JumpShotData) -> void:
 
 	has_ball = false
 	_shot_from_right_stick = false
+	_shot_input_released = false
+	_shot_clamp_at_release = false
+	_shot_anim_speed_mult = 1.0
 	ball_ref.launch_shot(release_world, plan, court_ref.hoop)
 	shot_meter_changed.emit(false, 0.0, 0.65, 0.05, plan.is_three)
 	shot_released.emit(plan)
@@ -973,7 +1100,13 @@ func _update_controlled_ball(delta: float) -> void:
 		return
 
 	if _rig != null and _rig.has_animated_ball_for_state(state):
-		ball_ref.set_controlled_pose(_rig.get_animated_ball_world_pos(), _rig.get_animated_ball_world_basis())
+		var anim_ball_pos: Vector3 = _rig.get_animated_ball_world_pos()
+		var anim_ball_basis: Basis = _rig.get_animated_ball_world_basis()
+		if state == PlayerState.JUMP_SHOT_GATHER and _shot_ball_blend_t < 1.0:
+			var s_blend_anim: float = _shot_ball_blend_t * _shot_ball_blend_t * (3.0 - 2.0 * _shot_ball_blend_t)
+			ball_ref.set_controlled_pose(_shot_ball_start_pos.lerp(anim_ball_pos, s_blend_anim), anim_ball_basis)
+		else:
+			ball_ref.set_controlled_pose(anim_ball_pos, anim_ball_basis)
 		return
 
 	var base_pos: Vector3 = global_position + Vector3(0.0, _jump_offset_y, 0.0)
@@ -1046,11 +1179,14 @@ func _update_controlled_ball(delta: float) -> void:
 			ball_ref.set_controlled_transform(_rig.get_two_hand_ball_world_pos())
 
 		PlayerState.JUMP_SHOT_GATHER:
-			var js: JumpShotData = get_active_jumpshot()
-			var lift_t: float = clampf(_shot_hold_time / maxf(js.peak_release_time, 0.2), 0.0, 1.0)
-			var two_hand: Vector3 = _rig.get_two_hand_ball_world_pos()
-			var shoot_palm: Vector3 = _rig.get_shooting_hand_world_pos()
-			ball_ref.set_controlled_transform(two_hand.lerp(shoot_palm, ease(lift_t, 0.7)))
+			var gather_prog: float = 0.0
+			if _shot_uses_anim_timing and _rig != null:
+				gather_prog = clampf(_rig.get_active_anim_position() / maxf(_shot_raw_release_time, 0.15), 0.0, 1.0)
+			else:
+				gather_prog = clampf(_shot_hold_time / maxf(_runtime_jumpshot.peak_release_time, 0.2), 0.0, 1.0)
+			var target_ball_pos: Vector3 = _rig.get_shot_ball_world_pos(gather_prog, _active_shot_kind)
+			var s_blend: float = _shot_ball_blend_t * _shot_ball_blend_t * (3.0 - 2.0 * _shot_ball_blend_t)
+			ball_ref.set_controlled_transform(_shot_ball_start_pos.lerp(target_ball_pos, s_blend))
 
 		PlayerState.LAYUP_DRIVE, PlayerState.DUNK_DRIVE:
 			var drive_t: float = clampf(_drive_elapsed / maxf(_drive_duration, 0.1), 0.0, 1.0)
@@ -1093,7 +1229,8 @@ func _update_procedural_rig(delta: float) -> void:
 		if to_rim_local.length_squared() > 0.04:
 			hoop_local_yaw = clampf(atan2(-to_rim_local.x, -to_rim_local.z), -0.58, 0.58)
 
-	var js: JumpShotData = get_active_jumpshot()
+	var in_shot_state: bool = state == PlayerState.JUMP_SHOT_GATHER or state == PlayerState.JUMP_SHOT_FOLLOWTHROUGH
+	var js: JumpShotData = _runtime_jumpshot if in_shot_state else get_active_jumpshot()
 	var move_denom: float = JAB_STEP_DURATION if state == PlayerState.JAB_STEP else maxf(_move_duration, 0.1)
 	var anim_state: Dictionary = {
 		"state": state,
@@ -1118,6 +1255,8 @@ func _update_procedural_rig(delta: float) -> void:
 		"shot_kind": _active_shot_kind,
 		"fade_lean": _fade_lean_side,
 		"jumpshot": js,
+		"shot_speed_mult": _shot_anim_speed_mult,
+		"shot_clamp_at_release": _shot_clamp_at_release,
 		"last_shot_green": _last_shot_green,
 		"drive_t": clampf(_drive_elapsed / maxf(_drive_duration, 0.1), 0.0, 1.0),
 		"finish_hand": _drive_finish_hand,

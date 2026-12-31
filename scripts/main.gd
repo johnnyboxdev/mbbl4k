@@ -181,6 +181,7 @@ func _sync_settings_ui() -> void:
 	var comm_status: String = commentary.get_status_summary() if commentary != null else ""
 	var music_tracks: Array[Dictionary] = court_music.get_track_options() if court_music != null else []
 	var music_status: String = court_music.get_now_playing_summary() if court_music != null else ""
+	var shot_timing_summary: String = rig.get_shot_timing_summary() if rig != null else ""
 	hud.populate_settings(
 		available_models,
 		native_anims,
@@ -192,7 +193,8 @@ func _sync_settings_ui() -> void:
 		tts_voices,
 		comm_status,
 		music_tracks,
-		music_status
+		music_status,
+		shot_timing_summary
 	)
 
 
