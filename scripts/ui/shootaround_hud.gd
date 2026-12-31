@@ -42,6 +42,9 @@ var _anim_section_vbox: VBoxContainer
 var _anim_disabled_note: Label
 var _anim_options: Dictionary = {} ## slot_key -> OptionButton
 var _anim_preview_btns: Dictionary = {} ## slot_key -> Button
+var _anim_fps_option: OptionButton
+var _dribble_speed_slider: HSlider
+var _dribble_speed_label: Label
 var _shot_speed_slider: HSlider
 var _shot_speed_label: Label
 var _shot_timing_info_label: Label
@@ -252,7 +255,22 @@ func populate_settings(
 	if _anim_section_vbox != null:
 		_anim_section_vbox.modulate = Color(1.0, 1.0, 1.0, 0.58 if is_procedural else 1.0)
 
-	# 3. Shot Anim Speed slider
+	# 3. Playback FPS, Dribble Speed & Shot Anim Speed
+	var want_fps: int = int(settings.get("anim_target_fps", 60))
+	if _anim_fps_option != null:
+		var sel_fps_idx: int = 0
+		for i: int in range(_anim_fps_option.item_count):
+			if int(_anim_fps_option.get_item_metadata(i)) == want_fps:
+				sel_fps_idx = i
+				break
+		_anim_fps_option.select(sel_fps_idx)
+		_anim_fps_option.disabled = is_procedural
+	var drib_val: float = clampf(float(settings.get("dribble_anim_speed", 1.0)), 0.5, 2.0)
+	if _dribble_speed_slider != null:
+		_dribble_speed_slider.value = drib_val
+		_dribble_speed_slider.editable = not is_procedural
+	if _dribble_speed_label != null:
+		_dribble_speed_label.text = "%.2fx" % drib_val
 	var speed_val: float = clampf(float(settings.get("shot_anim_speed", 1.0)), 0.5, 2.0)
 	_shot_speed_slider.value = speed_val
 	_shot_speed_slider.editable = not is_procedural
@@ -428,6 +446,12 @@ func _emit_settings_from_ui() -> void:
 		if opt != null and opt.selected >= 0 and not opt.disabled:
 			out[str(key_map[slot_key])] = str(opt.get_item_metadata(opt.selected))
 
+	if _anim_fps_option != null and _anim_fps_option.selected >= 0:
+		out["anim_target_fps"] = int(_anim_fps_option.get_item_metadata(_anim_fps_option.selected))
+	if _dribble_speed_slider != null:
+		out["dribble_anim_speed"] = _dribble_speed_slider.value
+		if _dribble_speed_label != null:
+			_dribble_speed_label.text = "%.2fx" % _dribble_speed_slider.value
 	if _shot_speed_slider != null:
 		out["shot_anim_speed"] = _shot_speed_slider.value
 		if _shot_speed_label != null:
@@ -722,6 +746,57 @@ func _build_settings_drawer(parent: Control) -> void:
 
 		row.add_child(hbox)
 		_anim_section_vbox.add_child(row)
+
+	# Playback FPS selector
+	var fps_row := HBoxContainer.new()
+	fps_row.add_theme_constant_override("separation", 8)
+	var fps_title := Label.new()
+	fps_title.text = "Playback FPS"
+	fps_title.custom_minimum_size = Vector2(118.0, 0.0)
+	fps_title.add_theme_font_size_override("font_size", 12)
+	fps_title.add_theme_color_override("font_color", Color(0.88, 0.91, 0.96))
+	fps_row.add_child(fps_title)
+
+	_anim_fps_option = OptionButton.new()
+	_anim_fps_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_anim_fps_option.clip_text = true
+	_anim_fps_option.add_item("60 FPS (60f = 1.0s)", 0)
+	_anim_fps_option.set_item_metadata(0, 60)
+	_anim_fps_option.add_item("Source File (As Exported)", 1)
+	_anim_fps_option.set_item_metadata(1, 0)
+	_anim_fps_option.add_item("30 FPS (30f = 1.0s)", 2)
+	_anim_fps_option.set_item_metadata(2, 30)
+	_anim_fps_option.item_selected.connect(func(_idx: int) -> void: _emit_settings_from_ui())
+	fps_row.add_child(_anim_fps_option)
+	_anim_section_vbox.add_child(fps_row)
+
+	# Dribble Speed slider
+	var drib_row := HBoxContainer.new()
+	drib_row.add_theme_constant_override("separation", 8)
+	var drib_title := Label.new()
+	drib_title.text = "Dribble Speed"
+	drib_title.custom_minimum_size = Vector2(118.0, 0.0)
+	drib_title.add_theme_font_size_override("font_size", 12)
+	drib_title.add_theme_color_override("font_color", Color(0.88, 0.91, 0.96))
+	drib_row.add_child(drib_title)
+
+	_dribble_speed_slider = HSlider.new()
+	_dribble_speed_slider.min_value = 0.50
+	_dribble_speed_slider.max_value = 2.00
+	_dribble_speed_slider.step = 0.05
+	_dribble_speed_slider.value = 1.00
+	_dribble_speed_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_dribble_speed_slider.value_changed.connect(func(_v: float) -> void: _emit_settings_from_ui())
+	drib_row.add_child(_dribble_speed_slider)
+
+	_dribble_speed_label = Label.new()
+	_dribble_speed_label.text = "1.00x"
+	_dribble_speed_label.custom_minimum_size = Vector2(46.0, 0.0)
+	_dribble_speed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_dribble_speed_label.add_theme_font_size_override("font_size", 12)
+	_dribble_speed_label.add_theme_color_override("font_color", Color(0.98, 0.80, 0.24))
+	drib_row.add_child(_dribble_speed_label)
+	_anim_section_vbox.add_child(drib_row)
 
 	# Shot Anim Speed slider
 	var speed_row := HBoxContainer.new()

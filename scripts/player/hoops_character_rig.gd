@@ -58,15 +58,20 @@ var _native_anim_names: Array[String] = []
 var _slot_resolved: Dictionary = {}
 var _slot_has_hip_jump: Dictionary = {}
 var _shot_anim_speed: float = 1.0
+var _dribble_anim_speed: float = 1.0
+var _target_anim_fps: float = 60.0
 var _preview_timer: float = 0.0
 var _model_prev_state: int = -1
 var _last_anim_has_ball: bool = true
 
 var _active_model_path: String = ""
 var _model_markers_by_clip: Dictionary = {}
+var _model_clip_fps: Dictionary = {}
 var _ball_anchor: Node3D
 var _native_ball_bone_idx: int = -1
 var _slot_meta: Dictionary = {}
+var _slot_source_fps: Dictionary = {}
+var _slot_fps_scale: Dictionary = {}
 var _shot_profiles: Dictionary = {}
 var _active_slot_key: String = ""
 var _active_shot_slot_key: String = "jumpshot"
@@ -101,10 +106,13 @@ func set_character_model(entry: CharacterLibrary.ModelEntry) -> bool:
 	_native_ball_bone_idx = -1
 	_active_model_path = ""
 	_model_markers_by_clip.clear()
+	_model_clip_fps.clear()
 	_native_anim_names.clear()
 	_slot_resolved.clear()
 	_slot_has_hip_jump.clear()
 	_slot_meta.clear()
+	_slot_source_fps.clear()
+	_slot_fps_scale.clear()
 	_shot_profiles.clear()
 	_active_slot_key = ""
 	_active_shot_slot_key = "jumpshot"
@@ -150,6 +158,7 @@ func set_character_model(entry: CharacterLibrary.ModelEntry) -> bool:
 	_native_ball_bone_idx = CharacterLibrary.find_ball_bone(_model_skel)
 	_active_model_path = entry.path
 	_model_markers_by_clip = CharacterLibrary.peek_glb_markers(entry.path)
+	_model_clip_fps = CharacterLibrary.peek_glb_clip_fps(entry.path)
 	_model_anim = _find_node_of_type(inst, "AnimationPlayer") as AnimationPlayer
 	if _model_anim == null:
 		_model_anim = AnimationPlayer.new()
@@ -198,12 +207,17 @@ func is_using_imported_model() -> bool:
 
 func apply_animation_config(config: Dictionary) -> void:
 	_shot_anim_speed = clampf(float(config.get("shot_anim_speed", 1.0)), 0.5, 2.0)
+	_dribble_anim_speed = clampf(float(config.get("dribble_anim_speed", 1.0)), 0.5, 2.0)
+	var raw_fps: float = float(config.get("anim_target_fps", 60.0))
+	_target_anim_fps = raw_fps if (raw_fps == 0.0 or raw_fps >= 12.0) else 60.0
 	if _model == null or _model_anim == null or _model_skel == null:
 		return
 
 	_slot_resolved.clear()
 	_slot_has_hip_jump.clear()
 	_slot_meta.clear()
+	_slot_source_fps.clear()
+	_slot_fps_scale.clear()
 	_shot_profiles.clear()
 	_active_slot_key = ""
 	_active_shot_slot_key = "jumpshot"
@@ -244,6 +258,8 @@ func apply_animation_config(config: Dictionary) -> void:
 				_slot_resolved["idle_offball"] = fallback_idle
 				_slot_has_hip_jump["idle_offball"] = bool(_slot_has_hip_jump.get("idle_ball", false))
 				_slot_meta["idle_offball"] = (_slot_meta.get("idle_ball", {}) as Dictionary).duplicate(true)
+				_slot_source_fps["idle_offball"] = float(_slot_source_fps.get("idle_ball", 0.0))
+				_slot_fps_scale["idle_offball"] = float(_slot_fps_scale.get("idle_ball", 1.0))
 
 	# 3. Jump Shot Form
 	var shot_id: String = str(config.get("anim_jumpshot", ""))
@@ -301,7 +317,9 @@ func preview_slot(slot_key: String) -> void:
 		return
 
 	var anim_obj: Animation = _model_anim.get_animation(resolved)
-	var speed: float = _shot_anim_speed if effective_slot == "jumpshot" else 1.0
+	var base_fps_scale: float = float(_slot_fps_scale.get(effective_slot, 1.0))
+	var user_mult: float = _shot_anim_speed if effective_slot == "jumpshot" else (_dribble_anim_speed if (effective_slot == "move" or effective_slot == "idle_ball") else 1.0)
+	var speed: float = base_fps_scale * user_mult
 	_model.position.y = 0.0
 	_active_slot_key = effective_slot
 	_prev_anim_name = ""
@@ -314,6 +332,29 @@ func preview_slot(slot_key: String) -> void:
 		_model_anim.play(resolved, 0.06, 1.0)
 	var anim_len: float = anim_obj.length if anim_obj != null else 0.75
 	_preview_timer = clampf(anim_len / maxf(speed, 0.25) + 0.12, 0.45, 2.5)
+
+
+func _lookup_model_clip_fps(clip_name: String) -> float:
+	if _model_clip_fps.is_empty() or clip_name.is_empty():
+		return 0.0
+	if _model_clip_fps.has(clip_name):
+		return maxf(float(_model_clip_fps[clip_name]), 0.0)
+	var low: String = clip_name.to_lower()
+	for k_v: Variant in _model_clip_fps.keys():
+		if str(k_v).to_lower() == low:
+			return maxf(float(_model_clip_fps[k_v]), 0.0)
+	return 0.0
+
+
+func _compute_fps_scale(source_fps: float) -> float:
+	if _target_anim_fps <= 0.0 or source_fps <= 0.0:
+		return 1.0
+	return clampf(_target_anim_fps / source_fps, 0.25, 4.0)
+
+
+func _record_slot_fps(slot_key: String, source_fps: float) -> void:
+	_slot_source_fps[slot_key] = source_fps
+	_slot_fps_scale[slot_key] = _compute_fps_scale(source_fps)
 
 
 func _resolve_slot(slot_key: String, anim_id: String, is_looping: bool, anim_root: Node) -> bool:
@@ -335,11 +376,13 @@ func _resolve_slot(slot_key: String, anim_id: String, is_looping: bool, anim_roo
 				var native_markers: Dictionary = _lookup_model_markers(native_name)
 				if not native_markers.is_empty():
 					anim_obj.set_meta("mbbl4k_markers", native_markers)
+				var src_fps: float = _lookup_model_clip_fps(native_name)
+				_record_slot_fps(slot_key, src_fps)
 				_slot_resolved[slot_key] = native_name
 				_slot_has_hip_jump[slot_key] = CharacterLibrary.animation_has_vertical_hip_motion(anim_obj, _model_skel)
 				_slot_meta[slot_key] = CharacterLibrary.analyze_dribble_clip(anim_obj, _model_skel, native_name)
 				if slot_key == "jumpshot" or slot_key.begins_with("jumpshot_"):
-					_store_jumpshot_profile(slot_key, anim_id, anim_obj, native_name, _active_model_path, anim_root)
+					_store_jumpshot_profile(slot_key, anim_id, anim_obj, native_name, _active_model_path, anim_root, src_fps)
 				return true
 		return false
 
@@ -351,11 +394,13 @@ func _resolve_slot(slot_key: String, anim_id: String, is_looping: bool, anim_roo
 			if err == OK:
 				var lib_name: String = "%s/%s" % [String(CUSTOM_ANIM_LIB_NAME), slot_key]
 				var base_clip: String = file_path.get_file().get_basename()
+				var src_fps_ext: float = float(retargeted.get_meta("mbbl4k_source_fps", 0.0))
+				_record_slot_fps(slot_key, src_fps_ext)
 				_slot_resolved[slot_key] = lib_name
 				_slot_has_hip_jump[slot_key] = CharacterLibrary.animation_has_vertical_hip_motion(retargeted, _model_skel)
 				_slot_meta[slot_key] = CharacterLibrary.analyze_dribble_clip(retargeted, _model_skel, base_clip)
 				if slot_key == "jumpshot" or slot_key.begins_with("jumpshot_"):
-					_store_jumpshot_profile(slot_key, anim_id, retargeted, base_clip, file_path, anim_root)
+					_store_jumpshot_profile(slot_key, anim_id, retargeted, base_clip, file_path, anim_root, src_fps_ext)
 				return true
 		return false
 
@@ -371,11 +416,13 @@ func _resolve_slot(slot_key: String, anim_id: String, is_looping: bool, anim_roo
 			var err_glb: Error = _custom_lib.add_animation(StringName(slot_key), retargeted_glb)
 			if err_glb == OK:
 				var lib_name_glb: String = "%s/%s" % [String(CUSTOM_ANIM_LIB_NAME), slot_key]
+				var src_fps_glb: float = float(retargeted_glb.get_meta("mbbl4k_source_fps", 0.0))
+				_record_slot_fps(slot_key, src_fps_glb)
 				_slot_resolved[slot_key] = lib_name_glb
 				_slot_has_hip_jump[slot_key] = CharacterLibrary.animation_has_vertical_hip_motion(retargeted_glb, _model_skel)
 				_slot_meta[slot_key] = CharacterLibrary.analyze_dribble_clip(retargeted_glb, _model_skel, clip_name)
 				if slot_key == "jumpshot" or slot_key.begins_with("jumpshot_"):
-					_store_jumpshot_profile(slot_key, anim_id, retargeted_glb, clip_name, glb_path, anim_root)
+					_store_jumpshot_profile(slot_key, anim_id, retargeted_glb, clip_name, glb_path, anim_root, src_fps_glb)
 				return true
 		return false
 
@@ -388,16 +435,22 @@ func _store_jumpshot_profile(
 	anim_obj: Animation,
 	clip_name: String,
 	source_path: String,
-	anim_root: Node
+	anim_root: Node,
+	source_fps: float = 0.0
 ) -> void:
-	var prof: Dictionary = CharacterLibrary.analyze_jumpshot_clip(anim_obj, _model_skel, clip_name, source_path)
+	var prof: Dictionary = CharacterLibrary.analyze_jumpshot_clip(anim_obj, _model_skel, clip_name, source_path, source_fps)
+	var override_fps: float = float(prof.get("source_fps", 0.0))
+	if override_fps > 0.0:
+		_record_slot_fps(slot_key, override_fps)
 	_shot_profiles[slot_key] = prof
 	if slot_key == "jumpshot":
-		print("Rig: jumpshot '%s' release=%.3fs (%s) hand=%s ball_track=%s" % [
+		print("Rig: jumpshot '%s' release=%.3fs (%s) hand=%s src_fps=%.1f scale=%.2fx ball_track=%s" % [
 			clip_name,
 			float(prof.get("release_time", 0.5)),
 			str(prof.get("timing_source", "auto")),
 			"L" if float(prof.get("shooting_hand", 1.0)) < 0.0 else "R",
+			override_fps,
+			float(_slot_fps_scale.get(slot_key, 1.0)),
 			str(prof.get("has_ball_track", false)),
 		])
 		var fade_clip: String = str(prof.get("fadeaway_clip", ""))
@@ -474,17 +527,19 @@ func _update_model(delta: float, anim: Dictionary) -> void:
 					# Let Godot blend smoothly out of idle/dribble into frame 0 of the shot.
 					_model_anim.play(shot_anim, 0.09, 1.0)
 		var speed_mult: float = float(anim.get("shot_speed_mult", 1.0))
-		_model_anim.speed_scale = _shot_anim_speed * clampf(speed_mult, 0.05, 2.5)
+		var shot_fps_scale: float = float(_slot_fps_scale.get(shot_slot, 1.0))
+		_model_anim.speed_scale = shot_fps_scale * _shot_anim_speed * clampf(speed_mult, 0.05, 2.5)
 		if bool(anim.get("shot_clamp_at_release", false)):
 			var rel_t: float = float((_shot_profiles.get(shot_slot, {}) as Dictionary).get("release_time", 0.5))
 			if _model_anim.current_animation == shot_anim and _model_anim.current_animation_position > rel_t + 0.03:
 				_model_anim.seek(rel_t + 0.03, true)
 		_model.position.y = 0.0 if bool(_slot_has_hip_jump.get(shot_slot, false)) else jump_y
 	elif in_finish:
-		_model_anim.speed_scale = 1.0
 		var has_custom_finish: bool = _slot_resolved.has("finish") and not str(_slot_resolved["finish"]).is_empty()
 		var finish_slot_key: String = "finish" if has_custom_finish else "jumpshot"
 		var finish_anim: String = str(_slot_resolved.get(finish_slot_key, ""))
+		var finish_fps_scale: float = float(_slot_fps_scale.get(finish_slot_key, 1.0))
+		_model_anim.speed_scale = finish_fps_scale
 		_active_slot_key = finish_slot_key
 		if _model_prev_state != HoopsPlayer.PlayerState.LAYUP_DRIVE \
 				and _model_prev_state != HoopsPlayer.PlayerState.DUNK_DRIVE:
@@ -496,12 +551,13 @@ func _update_model(delta: float, anim: Dictionary) -> void:
 					_model_anim.play(finish_anim, 0.08, 1.0)
 		_model.position.y = 0.0 if bool(_slot_has_hip_jump.get(finish_slot_key, false)) else jump_y
 	else:
-		_model_anim.speed_scale = 1.0
 		_model.position.y = 0.0
 		var horiz_speed: float = float(anim.get("horiz_speed", 0.0))
 		var move_anim: String = str(_slot_resolved.get("move", ""))
+		var active_key: String = ""
 		if horiz_speed > 0.35 and not move_anim.is_empty():
-			_active_slot_key = "move"
+			active_key = "move"
+			_active_slot_key = active_key
 			_play_model(move_anim, 0.12, 1.0)
 		else:
 			var want_key: String = "idle_ball" if _last_anim_has_ball else "idle_offball"
@@ -509,8 +565,14 @@ func _update_model(delta: float, anim: Dictionary) -> void:
 			if want_anim.is_empty():
 				want_key = "idle_ball"
 				want_anim = str(_slot_resolved.get("idle_ball", ""))
-			_active_slot_key = want_key
+			active_key = want_key
+			_active_slot_key = active_key
 			_play_model(want_anim, 0.12, 1.0)
+		var base_fps_scale: float = float(_slot_fps_scale.get(active_key, 1.0))
+		var is_dribble_or_move: bool = active_key == "move" \
+			or bool((_slot_meta.get(active_key, {}) as Dictionary).get("is_dribble", false)) \
+			or (active_key == "idle_ball" and _last_anim_has_ball)
+		_model_anim.speed_scale = base_fps_scale * (_dribble_anim_speed if is_dribble_or_move else 1.0)
 	_model_prev_state = state
 	_tick_active_anim_sync(delta)
 
@@ -537,7 +599,9 @@ func get_shot_profile_for_kind(shot_kind: int = 0) -> Dictionary:
 		return {"valid": false}
 	var src: Dictionary = _shot_profiles[slot_key] as Dictionary
 	var out: Dictionary = src.duplicate(true)
-	var spd: float = maxf(_shot_anim_speed, 0.25)
+	var base_fps_scale: float = float(_slot_fps_scale.get(slot_key, 1.0))
+	var spd: float = maxf(base_fps_scale * _shot_anim_speed, 0.25)
+	out["fps_scale"] = base_fps_scale
 	out["raw_release_time"] = float(src.get("release_time", 0.5))
 	out["gather_time"] = float(src.get("gather_time", 0.16)) / spd
 	out["set_point_time"] = float(src.get("set_point_time", 0.38)) / spd
@@ -558,10 +622,21 @@ func get_shot_timing_summary() -> String:
 		return "Procedural timing pack active"
 	var prof: Dictionary = get_shot_profile_for_kind(0)
 	var hand_lbl: String = "Left" if float(prof.get("shooting_hand", 1.0)) < 0.0 else "Right"
-	return "Release cue: %.2fs (%s) • Hand: %s" % [
+	var src_fps: float = float(prof.get("source_fps", 0.0))
+	var fps_tag: String = ""
+	if src_fps > 0.0:
+		if _target_anim_fps > 0.0 and absf(src_fps - _target_anim_fps) > 0.5:
+			fps_tag = " • %d→%d FPS" % [int(roundf(src_fps)), int(roundf(_target_anim_fps))]
+		else:
+			fps_tag = " • %d FPS" % int(roundf(src_fps))
+	elif _target_anim_fps > 0.0:
+		fps_tag = " • %d FPS" % int(roundf(_target_anim_fps))
+	return "Release: %.2fs / %.2fs (%s) • %s%s" % [
 		float(prof.get("release_time", 0.5)),
+		float(prof.get("length", 1.0)),
 		str(prof.get("timing_source", "auto")),
 		hand_lbl,
+		fps_tag,
 	]
 
 

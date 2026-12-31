@@ -13,6 +13,8 @@ static func get_defaults() -> Dictionary:
 		"anim_idle_offball": "model:Idle_Offball",
 		"anim_move": "",
 		"anim_finish": "",
+		"anim_target_fps": 60,
+		"dribble_anim_speed": 1.0,
 		"shot_anim_speed": 1.0,
 		"jumpshot_pack_idx": 0,
 		"camera_mode": 0,
@@ -39,6 +41,9 @@ static func load_settings() -> Dictionary:
 	data["anim_idle_offball"] = str(cfg.get_value("character", "anim_idle_offball", data["anim_idle_offball"]))
 	data["anim_move"] = str(cfg.get_value("character", "anim_move", data["anim_move"]))
 	data["anim_finish"] = str(cfg.get_value("character", "anim_finish", data["anim_finish"]))
+	var loaded_fps: int = int(cfg.get_value("character", "anim_target_fps", data["anim_target_fps"]))
+	data["anim_target_fps"] = loaded_fps if (loaded_fps == 0 or loaded_fps == 30 or loaded_fps == 60) else 60
+	data["dribble_anim_speed"] = clampf(float(cfg.get_value("character", "dribble_anim_speed", data["dribble_anim_speed"])), 0.5, 2.0)
 	data["shot_anim_speed"] = clampf(float(cfg.get_value("character", "shot_anim_speed", data["shot_anim_speed"])), 0.5, 2.0)
 
 	data["jumpshot_pack_idx"] = maxi(int(cfg.get_value("gameplay", "jumpshot_pack_idx", data["jumpshot_pack_idx"])), 0)
@@ -65,6 +70,9 @@ static func save_settings(data: Dictionary) -> void:
 	cfg.set_value("character", "anim_idle_offball", str(data.get("anim_idle_offball", defaults["anim_idle_offball"])))
 	cfg.set_value("character", "anim_move", str(data.get("anim_move", defaults["anim_move"])))
 	cfg.set_value("character", "anim_finish", str(data.get("anim_finish", defaults["anim_finish"])))
+	var save_fps: int = int(data.get("anim_target_fps", defaults["anim_target_fps"]))
+	cfg.set_value("character", "anim_target_fps", save_fps if (save_fps == 0 or save_fps == 30 or save_fps == 60) else 60)
+	cfg.set_value("character", "dribble_anim_speed", clampf(float(data.get("dribble_anim_speed", defaults["dribble_anim_speed"])), 0.5, 2.0))
 	cfg.set_value("character", "shot_anim_speed", clampf(float(data.get("shot_anim_speed", defaults["shot_anim_speed"])), 0.5, 2.0))
 
 	cfg.set_value("gameplay", "jumpshot_pack_idx", maxi(int(data.get("jumpshot_pack_idx", defaults["jumpshot_pack_idx"])), 0))

@@ -1,10 +1,10 @@
 bl_info = {
     "name": "MBBL4K Basketball Anim Prep",
     "author": "MBBL4K Tools",
-    "version": (0, 5, 0),
+    "version": (0, 6, 0),
     "blender": (4, 0, 0),
     "location": "View3D > Sidebar (N) > MBBL4K Anim",
-    "description": "Humanoid mannequin with fingers + 4-limb IK spawner, deform Ball_Bone handoff tools, timeline marker GLB export, and Godot GLB export",
+    "description": "60 FPS humanoid mannequin with fingers + 4-limb IK spawner, deform Ball_Bone handoff tools, timeline marker & FPS metadata GLB export",
     "category": "Animation",
 }
 
@@ -32,14 +32,14 @@ RIGHT_HAND_CANDIDATES = ["RightHand", "hand.R", "mixamorig:RightHand", "DEF-hand
 LEFT_HAND_CANDIDATES = ["LeftHand", "hand.L", "mixamorig:LeftHand", "DEF-hand.L"]
 
 CLIP_PRESETS = {
-    "IDLE_DRIBBLE": ("anim_idle_dribble", 24, True, (0, 12, 24)),
-    "DRIBBLE_R": ("anim_dribble_r_loop", 20, True, (0, 10, 20)),
-    "DRIBBLE_L": ("anim_dribble_l_loop", 20, True, (0, 10, 20)),
-    "JUMPSHOT": ("anim_jumpshot_form", 40, False, (6, 15, 20, 32)),
-    "OFFBALL_IDLE": ("anim_offball_idle", 60, True, (0, 30, 60)),
-    "OFFBALL_WALK": ("anim_offball_walk", 24, True, (0, 6, 12, 18)),
-    "OFFBALL_RUN": ("anim_offball_run", 18, True, (0, 4, 9, 13)),
-    "POST_STANCE": ("anim_post_stance", 45, True, (0, 22, 45)),
+    "IDLE_DRIBBLE": ("anim_idle_dribble", 48, True, (0, 24, 48)),
+    "DRIBBLE_R": ("anim_dribble_r_loop", 40, True, (0, 20, 40)),
+    "DRIBBLE_L": ("anim_dribble_l_loop", 40, True, (0, 20, 40)),
+    "JUMPSHOT": ("anim_jumpshot_form", 60, False, (10, 24, 34, 52)),
+    "OFFBALL_IDLE": ("anim_offball_idle", 120, True, (0, 60, 120)),
+    "OFFBALL_WALK": ("anim_offball_walk", 48, True, (0, 12, 24, 36)),
+    "OFFBALL_RUN": ("anim_offball_run", 36, True, (0, 9, 18, 27)),
+    "POST_STANCE": ("anim_post_stance", 90, True, (0, 45, 90)),
 }
 
 # Core Godot SkeletonProfileHumanoid bones (facing -Y, Z-up, ~1.92m tall)
@@ -368,7 +368,7 @@ def _collect_armature_markers(arm, scene):
 
     fps = float(scene.render.fps) / float(scene.render.fps_base or 1.0)
     if fps <= 0.0:
-        fps = 30.0
+        fps = 60.0
 
     markers_payload = {}
     for act in actions:
@@ -392,7 +392,7 @@ def _collect_armature_markers(arm, scene):
     return markers_payload
 
 
-def ensure_action(armature, name, frame_end, use_cyclic=True):
+def ensure_action(armature, name, frame_end, use_cyclic=True, fps=60):
     if armature.animation_data is None:
         armature.animation_data_create()
 
@@ -402,7 +402,8 @@ def ensure_action(armature, name, frame_end, use_cyclic=True):
 
     armature.animation_data.action = action
     scene = bpy.context.scene
-    scene.render.fps = 30
+    scene.render.fps = max(1, int(fps))
+    scene.render.fps_base = 1.0
     scene.frame_start = 1
     scene.frame_end = max(2, frame_end)
     scene.frame_current = 1
@@ -448,9 +449,16 @@ class MBBL4K_AnimProps(bpy.types.PropertyGroup):
         default="",
         description="Optional custom action name; leave blank to use preset name",
     )
+    target_fps: IntProperty(
+        name="Target FPS",
+        default=60,
+        min=12,
+        max=120,
+        description="Authoring and export FPS (60 FPS means 60 frames = 1.0s, 120 frames = 2.0s)",
+    )
     frame_end: IntProperty(
         name="Length (Frames)",
-        default=40,
+        default=60,
         min=4,
         max=600,
     )
@@ -486,7 +494,9 @@ class MBBL4K_OT_SpawnHumanoidRig(bpy.types.Operator):
         if context.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
 
-        context.scene.render.fps = 30
+        props = context.scene.mbbl4k_anim
+        context.scene.render.fps = max(1, int(props.target_fps))
+        context.scene.render.fps_base = 1.0
 
         arm_data = bpy.data.armatures.new("MBBL4K_Humanoid_Data")
         arm_obj = bpy.data.objects.new("MBBL4K_Humanoid", arm_data)
@@ -542,7 +552,7 @@ class MBBL4K_OT_SpawnHumanoidRig(bpy.types.Operator):
         setup_4limb_ik(arm_obj)
         setup_ball_bone(arm_obj, context)
 
-        self.report({"INFO"}, "Spawned MBBL4K_Humanoid (Fingers + 4-Limb IK + Ball_Bone) at 30 FPS!")
+        self.report({"INFO"}, f"Spawned MBBL4K_Humanoid (Fingers + 4-Limb IK + Ball_Bone) at {int(props.target_fps)} FPS!")
         return {"FINISHED"}
 
 
@@ -805,21 +815,22 @@ class MBBL4K_OT_CreateClip(bpy.types.Operator):
         length = props.frame_end if props.clip_name_override.strip() else default_len
         looping = props.loop_clip if props.clip_name_override.strip() else default_loop
 
-        action = ensure_action(arm, name, length, looping)
+        action = ensure_action(arm, name, length, looping, fps=props.target_fps)
 
         if props.clip_preset in {"IDLE_DRIBBLE", "DRIBBLE_R", "DRIBBLE_L"}:
             add_or_move_marker(action, "bounce_low", max(1, length // 2))
             add_or_move_marker(action, "hand_peak", 1)
         elif props.clip_preset == "JUMPSHOT":
-            add_or_move_marker(action, "gather", key_frames[0])
-            add_or_move_marker(action, "set_point", key_frames[1])
-            add_or_move_marker(action, "release", key_frames[2])
-            add_or_move_marker(action, "follow_through", key_frames[3])
+            scale_f = float(length) / float(max(1, default_len))
+            add_or_move_marker(action, "gather", max(1, int(round(key_frames[0] * scale_f))))
+            add_or_move_marker(action, "set_point", max(1, int(round(key_frames[1] * scale_f))))
+            add_or_move_marker(action, "release", max(1, int(round(key_frames[2] * scale_f))))
+            add_or_move_marker(action, "follow_through", max(1, int(round(key_frames[3] * scale_f))))
         elif props.clip_preset in {"OFFBALL_WALK", "OFFBALL_RUN"}:
             add_or_move_marker(action, "plant_L", 1)
             add_or_move_marker(action, "plant_R", max(2, length // 2))
 
-        self.report({"INFO"}, f"Active clip: {action.name} (1..{length} @ 30 FPS)")
+        self.report({"INFO"}, f"Active clip: {action.name} (1..{length} @ {int(props.target_fps)} FPS)")
         return {"FINISHED"}
 
 
@@ -936,6 +947,12 @@ class MBBL4K_OT_ExportGLB(bpy.types.Operator):
                     existing_track.strips.remove(strip)
             existing_track.strips.new(action.name, int(action.frame_range[0]), action)
 
+        # Sync scene FPS before collecting marker timestamps & exporting GLB metadata.
+        export_fps = max(1, int(props.target_fps))
+        context.scene.render.fps = export_fps
+        context.scene.render.fps_base = 1.0
+        arm["mbbl4k_export_fps"] = float(export_fps)
+
         # Serialize all pose_markers into armature extras so Godot reads exact timestamps.
         markers_payload = _collect_armature_markers(arm, context.scene)
         if markers_payload:
@@ -972,7 +989,7 @@ class MBBL4K_OT_ExportGLB(bpy.types.Operator):
         marker_clips = len(markers_payload)
         self.report(
             {"INFO"},
-            f"Exported GLB (Deform Bones + {marker_clips} marked clip(s)) -> {filepath}",
+            f"Exported GLB @ {export_fps} FPS (Deform Bones + {marker_clips} marked clip(s)) -> {filepath}",
         )
         return {"FINISHED"}
 
@@ -995,6 +1012,7 @@ class MBBL4K_PT_AnimPanel(bpy.types.Panel):
         box.operator("mbbl4k.setup_ik", icon="CON_KINEMATIC")
         box.prop(props, "clip_preset")
         box.prop(props, "clip_name_override")
+        box.prop(props, "target_fps")
         row = box.row(align=True)
         row.prop(props, "frame_end")
         row.prop(props, "loop_clip")

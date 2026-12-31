@@ -8,6 +8,9 @@ const PROCEDURAL_MODEL_ID: String = "__procedural__"
 const STICKMAN_SOURCE_SPACE: String = "stickman_world_x_mirrored"
 const GLB_MAGIC: int = 0x46546C67 # "glTF"
 const GLB_CHUNK_JSON: int = 0x4E4F534A # "JSON"
+const GLB_CHUNK_BIN: int = 0x004E4942 # "BIN\0"
+const DEFAULT_BAKE_FPS: float = 60.0
+const STANDARD_DCC_FPS: Array[float] = [24.0, 25.0, 29.97, 30.0, 48.0, 50.0, 59.94, 60.0]
 const BALL_ANCHOR_NAME: String = "MBBL4K_BallAnchor"
 const BALL_BONE_CANDIDATES: Array[String] = ["Ball_Bone", "MBBL4K_Ball_Bone", "Ball", "Basketball"]
 const BALL_NODE_CANDIDATES: Array[String] = ["MBBL4K_Basketball", "MBBL4K_Ball_Socket"]
@@ -101,7 +104,7 @@ static func instantiate_model(entry: ModelEntry) -> Node3D:
 		push_warning("CharacterLibrary: Failed to load GLTF '%s' (err %d)" % [abs_path, err])
 		return null
 
-	var scene_root: Node = gltf_doc.generate_scene(gltf_state)
+	var scene_root: Node = gltf_doc.generate_scene(gltf_state, DEFAULT_BAKE_FPS)
 	if scene_root is Node3D:
 		return scene_root as Node3D
 
@@ -193,7 +196,7 @@ static func load_and_retarget_glb_clip(
 		push_warning("CharacterLibrary: Failed to parse GLB/GLTF '%s' (err %d)" % [glb_path, err])
 		return null
 
-	var src_inst: Node = gltf_doc.generate_scene(gltf_state)
+	var src_inst: Node = gltf_doc.generate_scene(gltf_state, DEFAULT_BAKE_FPS)
 	if src_inst == null:
 		push_warning("CharacterLibrary: GLTFDocument returned null scene for '%s'" % glb_path)
 		return null
@@ -236,6 +239,9 @@ static func load_and_retarget_glb_clip(
 		var clip_markers: Dictionary = _lookup_clip_markers(markers_by_clip, clip_name)
 		if not clip_markers.is_empty():
 			out_anim.set_meta("mbbl4k_markers", clip_markers)
+		var clip_fps: float = _lookup_clip_fps(glb_info, clip_name)
+		if clip_fps > 0.0:
+			out_anim.set_meta("mbbl4k_source_fps", clip_fps)
 	src_inst.free()
 	return out_anim
 
@@ -248,6 +254,28 @@ static func peek_glb_markers(path: String) -> Dictionary:
 		return {}
 	var info: Dictionary = _peek_glb_info(path)
 	return (info.get("markers_by_clip", {}) as Dictionary).duplicate(true)
+
+
+static func peek_glb_clip_fps(path: String) -> Dictionary:
+	if path.is_empty():
+		return {}
+	var lower: String = path.to_lower()
+	if not lower.ends_with(".glb") and not lower.ends_with(".gltf"):
+		return {}
+	var info: Dictionary = _peek_glb_info(path)
+	return (info.get("clip_fps_by_name", {}) as Dictionary).duplicate(true)
+
+
+static func _lookup_clip_fps(glb_info: Dictionary, clip_name: String) -> float:
+	var fps_map: Dictionary = glb_info.get("clip_fps_by_name", {}) as Dictionary
+	if not clip_name.is_empty():
+		if fps_map.has(clip_name):
+			return maxf(float(fps_map[clip_name]), 0.0)
+		var low: String = clip_name.to_lower()
+		for k_v: Variant in fps_map.keys():
+			if str(k_v).to_lower() == low:
+				return maxf(float(fps_map[k_v]), 0.0)
+	return maxf(float(glb_info.get("export_fps", 0.0)), 0.0)
 
 
 static func find_ball_bone(skel: Skeleton3D) -> int:
@@ -464,7 +492,8 @@ static func analyze_jumpshot_clip(
 	anim: Animation,
 	skel: Skeleton3D,
 	clip_name: String,
-	source_file_path: String = ""
+	source_file_path: String = "",
+	source_fps: float = 0.0
 ) -> Dictionary:
 	if anim == null:
 		return {"valid": false}
@@ -477,13 +506,16 @@ static func analyze_jumpshot_clip(
 
 	# Step A: Optional sidecar JSON override (runs once on slot load).
 	var sidecar: Dictionary = _load_jumpshot_sidecar(source_file_path, clip_name)
-	var fps: float = maxf(float(sidecar.get("fps", 30.0)), 1.0)
+	var effective_source_fps: float = source_fps
+	if sidecar.has("source_fps") and float(sidecar["source_fps"]) > 0.0:
+		effective_source_fps = float(sidecar["source_fps"])
+	var frame_fps: float = effective_source_fps if effective_source_fps > 0.0 else maxf(float(sidecar.get("fps", DEFAULT_BAKE_FPS)), 1.0)
 	var start_frame: float = float(sidecar.get("start_frame", 1.0))
 
-	var gather_t: float = _extract_sidecar_time(sidecar, "gather", fps, start_frame, anim_len)
-	var set_point_t: float = _extract_sidecar_time(sidecar, "set_point", fps, start_frame, anim_len)
-	var release_t: float = _extract_sidecar_time(sidecar, "release", fps, start_frame, anim_len)
-	var follow_t: float = _extract_sidecar_time(sidecar, "follow_through", fps, start_frame, anim_len)
+	var gather_t: float = _extract_sidecar_time(sidecar, "gather", frame_fps, start_frame, anim_len)
+	var set_point_t: float = _extract_sidecar_time(sidecar, "set_point", frame_fps, start_frame, anim_len)
+	var release_t: float = _extract_sidecar_time(sidecar, "release", frame_fps, start_frame, anim_len)
+	var follow_t: float = _extract_sidecar_time(sidecar, "follow_through", frame_fps, start_frame, anim_len)
 	var has_sidecar_release: bool = release_t >= 0.0
 
 	# Step B: Timeline markers exported from Blender .glb extras.
@@ -656,6 +688,7 @@ static func analyze_jumpshot_clip(
 		"release_time": release_t,
 		"follow_through_time": follow_t,
 		"length": anim_len,
+		"source_fps": effective_source_fps,
 		"has_ball_track": has_ball_track,
 		"ball_source": ball_source,
 		"ball_offset": ball_offset,
@@ -1062,9 +1095,9 @@ static func _retarget_skeleton_animation(
 	times.sort()
 
 	var anim_len: float = src_anim.length if src_anim.length > 0.0 else times[times.size() - 1]
-	if times.size() > 120 and anim_len > 0.0:
+	if times.size() > 600 and anim_len > 0.0:
 		var uniform_times: Array[float] = []
-		var step: float = 1.0 / 30.0
+		var step: float = 1.0 / DEFAULT_BAKE_FPS
 		var t_cur: float = 0.0
 		while t_cur < anim_len - 0.0005:
 			uniform_times.append(t_cur)
@@ -1494,9 +1527,14 @@ static func _peek_glb_info(path: String) -> Dictionary:
 		"has_meshes": false,
 		"animations": empty_anims,
 		"markers_by_clip": {},
+		"export_fps": 0.0,
+		"clip_fps_by_name": {},
 	}
 	var lower: String = path.to_lower()
 	var parsed: Variant = null
+	var glb_bytes := PackedByteArray()
+	var bin_start: int = -1
+	var bin_end: int = -1
 
 	if lower.ends_with(".gltf"):
 		var raw_text: String = FileAccess.get_file_as_string(path)
@@ -1518,6 +1556,12 @@ static func _peek_glb_info(path: String) -> Dictionary:
 			return fail
 		var json_str: String = bytes.slice(20, 20 + json_len).get_string_from_utf8()
 		parsed = JSON.parse_string(json_str)
+		glb_bytes = bytes
+		var bin_hdr_off: int = 20 + json_len
+		if bin_hdr_off + 8 <= bytes.size() and bytes.decode_u32(bin_hdr_off + 4) == GLB_CHUNK_BIN:
+			var bin_len: int = int(bytes.decode_u32(bin_hdr_off))
+			bin_start = bin_hdr_off + 8
+			bin_end = mini(bin_start + bin_len, bytes.size())
 
 	if not (parsed is Dictionary):
 		return fail
@@ -1526,13 +1570,20 @@ static func _peek_glb_info(path: String) -> Dictionary:
 	if gltf_dict.has("meshes") and gltf_dict["meshes"] is Array:
 		has_meshes = not (gltf_dict["meshes"] as Array).is_empty()
 
+	var export_fps: float = _extract_export_fps_from_gltf_dict(gltf_dict)
 	var anim_names: Array[String] = []
+	var clip_fps_by_name: Dictionary = {}
 	if gltf_dict.has("animations") and gltf_dict["animations"] is Array:
 		for anim_v: Variant in (gltf_dict["animations"] as Array):
 			if anim_v is Dictionary:
-				var nm: String = str((anim_v as Dictionary).get("name", "")).strip_edges()
-				if not nm.is_empty() and nm != "RESET" and not anim_names.has(nm):
-					anim_names.append(nm)
+				var anim_dict: Dictionary = anim_v as Dictionary
+				var nm: String = str(anim_dict.get("name", "")).strip_edges()
+				if not nm.is_empty() and nm != "RESET":
+					if not anim_names.has(nm):
+						anim_names.append(nm)
+					var det_fps: float = _detect_gltf_clip_fps(gltf_dict, anim_dict, glb_bytes, bin_start, bin_end, export_fps)
+					if det_fps > 0.0:
+						clip_fps_by_name[nm] = det_fps
 
 	var markers_by_clip: Dictionary = _extract_markers_from_gltf_dict(gltf_dict)
 	return {
@@ -1540,7 +1591,122 @@ static func _peek_glb_info(path: String) -> Dictionary:
 		"has_meshes": has_meshes,
 		"animations": anim_names,
 		"markers_by_clip": markers_by_clip,
+		"export_fps": export_fps,
+		"clip_fps_by_name": clip_fps_by_name,
 	}
+
+
+static func _extract_export_fps_from_gltf_dict(gltf_dict: Dictionary) -> float:
+	if gltf_dict.has("nodes") and gltf_dict["nodes"] is Array:
+		for node_v: Variant in (gltf_dict["nodes"] as Array):
+			if node_v is Dictionary:
+				var extras_v: Variant = (node_v as Dictionary).get("extras", null)
+				if extras_v is Dictionary and (extras_v as Dictionary).has("mbbl4k_export_fps"):
+					var val: float = float((extras_v as Dictionary)["mbbl4k_export_fps"])
+					if val > 0.0:
+						return val
+	if gltf_dict.has("scenes") and gltf_dict["scenes"] is Array:
+		for scene_v: Variant in (gltf_dict["scenes"] as Array):
+			if scene_v is Dictionary:
+				var extras_v: Variant = (scene_v as Dictionary).get("extras", null)
+				if extras_v is Dictionary and (extras_v as Dictionary).has("mbbl4k_export_fps"):
+					var val: float = float((extras_v as Dictionary)["mbbl4k_export_fps"])
+					if val > 0.0:
+						return val
+	if gltf_dict.has("extras") and gltf_dict["extras"] is Dictionary:
+		var root_extras: Dictionary = gltf_dict["extras"] as Dictionary
+		if root_extras.has("mbbl4k_export_fps"):
+			var val: float = float(root_extras["mbbl4k_export_fps"])
+			if val > 0.0:
+				return val
+	return 0.0
+
+
+static func _snap_standard_fps(est_fps: float) -> float:
+	if est_fps <= 0.0:
+		return 0.0
+	var best: float = 0.0
+	var best_err: float = INF
+	for std_fps: float in STANDARD_DCC_FPS:
+		var err: float = absf(est_fps - std_fps)
+		if err < best_err and err <= maxf(1.2, std_fps * 0.04):
+			best = std_fps
+			best_err = err
+	return best
+
+
+static func _detect_gltf_clip_fps(
+	gltf_dict: Dictionary,
+	anim_dict: Dictionary,
+	glb_bytes: PackedByteArray,
+	bin_start: int,
+	bin_end: int,
+	explicit_export_fps: float
+) -> float:
+	if explicit_export_fps > 0.0:
+		return explicit_export_fps
+	if not (gltf_dict.has("accessors") and gltf_dict["accessors"] is Array):
+		return 0.0
+	if not (anim_dict.has("samplers") and anim_dict["samplers"] is Array):
+		return 0.0
+
+	var accessors: Array = gltf_dict["accessors"] as Array
+	var best_acc: Dictionary = {}
+	var best_count: int = 0
+	for samp_v: Variant in (anim_dict["samplers"] as Array):
+		if not (samp_v is Dictionary):
+			continue
+		var samp: Dictionary = samp_v as Dictionary
+		if not samp.has("input"):
+			continue
+		var acc_idx: int = int(samp["input"])
+		if acc_idx < 0 or acc_idx >= accessors.size() or not (accessors[acc_idx] is Dictionary):
+			continue
+		var acc: Dictionary = accessors[acc_idx] as Dictionary
+		if str(acc.get("type", "")) != "SCALAR" or int(acc.get("componentType", 0)) != 5126:
+			continue
+		var cnt: int = int(acc.get("count", 0))
+		if cnt > best_count:
+			best_count = cnt
+			best_acc = acc
+
+	if best_acc.is_empty() or best_count < 10:
+		return 0.0
+
+	# Prefer exact timestamp deltas read directly from the GLB BIN chunk.
+	if bin_start > 0 and bin_end > bin_start and best_acc.has("bufferView") and gltf_dict.has("bufferViews") and gltf_dict["bufferViews"] is Array:
+		var buffer_views: Array = gltf_dict["bufferViews"] as Array
+		var bv_idx: int = int(best_acc["bufferView"])
+		if bv_idx >= 0 and bv_idx < buffer_views.size() and buffer_views[bv_idx] is Dictionary:
+			var bv: Dictionary = buffer_views[bv_idx] as Dictionary
+			if int(bv.get("buffer", 0)) == 0:
+				var stride: int = maxi(int(bv.get("byteStride", 4)), 4)
+				var start_byte: int = bin_start + int(bv.get("byteOffset", 0)) + int(best_acc.get("byteOffset", 0))
+				var last_end: int = start_byte + (best_count - 1) * stride + 4
+				if start_byte >= bin_start and last_end <= bin_end and last_end <= glb_bytes.size():
+					var dts: Array[float] = []
+					var prev_t: float = glb_bytes.decode_float(start_byte)
+					for i: int in range(1, best_count):
+						var cur_t: float = glb_bytes.decode_float(start_byte + i * stride)
+						var dt: float = cur_t - prev_t
+						if dt > 0.004:
+							dts.append(dt)
+						prev_t = cur_t
+					if not dts.is_empty():
+						dts.sort()
+						var dt_q25: float = dts[dts.size() >> 2]
+						var snapped_dt: float = _snap_standard_fps(1.0 / dt_q25)
+						if snapped_dt > 0.0:
+							return snapped_dt
+
+	# Fallback for .gltf files without an inline BIN chunk.
+	var min_v: Variant = best_acc.get("min", null)
+	var max_v: Variant = best_acc.get("max", null)
+	if min_v is Array and max_v is Array and not (min_v as Array).is_empty() and not (max_v as Array).is_empty():
+		var span: float = float((max_v as Array)[0]) - float((min_v as Array)[0])
+		if span > 0.05:
+			return _snap_standard_fps(float(best_count - 1) / span)
+	return 0.0
 
 
 static func _extract_markers_from_gltf_dict(gltf_dict: Dictionary) -> Dictionary:
