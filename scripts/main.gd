@@ -18,6 +18,7 @@ var available_external_anims: Array[CharacterLibrary.AnimEntry] = []
 var current_settings: Dictionary = {}
 
 var _applying_settings: bool = false
+var _last_applied_rig_sig: String = ""
 var _sfx_swish: AudioStreamWAV
 var _sfx_player: AudioStreamPlayer
 
@@ -123,17 +124,60 @@ func _find_model_entry(model_id: String) -> CharacterLibrary.ModelEntry:
 	return available_models[0] if not available_models.is_empty() else null
 
 
-func _apply_all_settings(settings: Dictionary, save_to_disk: bool) -> void:
+func _make_rig_sig(settings: Dictionary) -> String:
+	var keys: Array[String] = [
+		"model_id",
+		"anim_jumpshot",
+		"anim_idle_ball",
+		"anim_idle_offball",
+		"anim_move",
+		"anim_layup_running",
+		"anim_layup_standing",
+		"anim_layup_floater",
+		"anim_layup_reverse",
+		"anim_dunk_running",
+		"anim_dunk_standing",
+		"anim_target_fps",
+		"dribble_anim_speed",
+		"shot_anim_speed",
+	]
+	var parts: PackedStringArray = PackedStringArray()
+	for k: String in keys:
+		parts.append("%s=%s" % [k, str(settings.get(k, ""))])
+	return "|".join(parts)
+
+
+func _make_non_attr_sig(settings: Dictionary) -> String:
+	var parts: PackedStringArray = PackedStringArray()
+	var keys: Array = settings.keys()
+	keys.sort()
+	for k_v: Variant in keys:
+		var k: String = str(k_v)
+		if k == "attributes":
+			continue
+		parts.append("%s=%s" % [k, str(settings.get(k, ""))])
+	return "|".join(parts)
+
+
+func _apply_all_settings(settings: Dictionary, save_to_disk: bool, force_sync_ui: bool = false) -> void:
 	_applying_settings = true
+	var prev_non_attr_sig: String = _make_non_attr_sig(current_settings) if not current_settings.is_empty() else ""
 	current_settings = settings.duplicate(true)
+
+	var attrs_raw: Variant = current_settings.get("attributes", {})
+	player.apply_attributes(attrs_raw as Dictionary if attrs_raw is Dictionary else {})
+	current_settings["attributes"] = player.attributes.to_dict()
 
 	var rig: HoopsCharacterRig = player.get_rig()
 	var model_entry: CharacterLibrary.ModelEntry = _find_model_entry(str(current_settings.get("model_id", "")))
 	if model_entry != null and rig != null:
 		current_settings["model_id"] = model_entry.id
-		if rig.active_model_id != model_entry.id:
-			rig.set_character_model(model_entry)
-		rig.apply_animation_config(current_settings)
+		var next_rig_sig: String = _make_rig_sig(current_settings)
+		if rig.active_model_id != model_entry.id or next_rig_sig != _last_applied_rig_sig:
+			if rig.active_model_id != model_entry.id:
+				rig.set_character_model(model_entry)
+			rig.apply_animation_config(current_settings)
+			_last_applied_rig_sig = next_rig_sig
 
 	var pack_idx: int = int(current_settings.get("jumpshot_pack_idx", 0))
 	player.set_jumpshot_pack_index(pack_idx)
@@ -166,7 +210,9 @@ func _apply_all_settings(settings: Dictionary, save_to_disk: bool) -> void:
 		)
 
 	_update_form_badge()
-	_sync_settings_ui()
+	var next_non_attr_sig: String = _make_non_attr_sig(current_settings)
+	if force_sync_ui or not save_to_disk or next_non_attr_sig != prev_non_attr_sig:
+		_sync_settings_ui()
 	if save_to_disk:
 		GameSettings.save_settings(current_settings)
 	_applying_settings = false
@@ -255,6 +301,7 @@ func _on_settings_rescan_requested() -> void:
 	if court_music != null:
 		court_music.rescan_tracks()
 		music_count = court_music.get_custom_track_count()
+	_last_applied_rig_sig = ""
 	_apply_all_settings(current_settings, false)
 	hud.show_move_feedback("RESCANNED: %d MODELS • %d ANIMS • %d/%d VOICE • %d MUSIC" % [
 		available_models.size(),
@@ -276,7 +323,7 @@ func _on_settings_test_commentary_requested() -> void:
 
 func _on_settings_reset_requested() -> void:
 	_rescan_character_assets()
-	_apply_all_settings(GameSettings.get_defaults(), true)
+	_apply_all_settings(GameSettings.get_defaults(), true, true)
 	hud.show_move_feedback("SETTINGS RESET TO DEFAULTS")
 
 

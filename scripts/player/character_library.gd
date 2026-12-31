@@ -708,6 +708,233 @@ static func analyze_jumpshot_clip(
 	}
 
 
+static func analyze_finish_clip(
+	anim: Animation,
+	skel: Skeleton3D,
+	clip_name: String,
+	source_file_path: String = "",
+	source_fps: float = 0.0,
+	is_dunk: bool = false
+) -> Dictionary:
+	if anim == null:
+		return {"valid": false}
+
+	var anim_len: float = maxf(anim.length, 0.30)
+	var has_ball_track: bool = bool(anim.get_meta("mbbl4k_has_ball_track", false))
+	var raw_markers: Variant = anim.get_meta("mbbl4k_markers", {})
+	var markers: Dictionary = (raw_markers as Dictionary).duplicate(true) if raw_markers is Dictionary else {}
+
+	# Step A: Optional .finish.json sidecar first, falling back to .jumpshot.json sidecar.
+	var sidecar: Dictionary = _load_finish_sidecar(source_file_path, clip_name)
+	if sidecar.is_empty():
+		sidecar = _load_jumpshot_sidecar(source_file_path, clip_name)
+	var effective_source_fps: float = source_fps
+	if sidecar.has("source_fps") and float(sidecar["source_fps"]) > 0.0:
+		effective_source_fps = float(sidecar["source_fps"])
+	var frame_fps: float = effective_source_fps if effective_source_fps > 0.0 else maxf(float(sidecar.get("fps", DEFAULT_BAKE_FPS)), 1.0)
+	var start_frame: float = float(sidecar.get("start_frame", 1.0))
+
+	var gather_t: float = _extract_sidecar_time(sidecar, "gather", frame_fps, start_frame, anim_len)
+	if gather_t < 0.0:
+		gather_t = _extract_sidecar_time(sidecar, "takeoff", frame_fps, start_frame, anim_len)
+	var release_t: float = _extract_sidecar_time(sidecar, "release", frame_fps, start_frame, anim_len)
+	if release_t < 0.0:
+		release_t = _extract_sidecar_time(sidecar, "slam", frame_fps, start_frame, anim_len)
+	if release_t < 0.0:
+		release_t = _extract_sidecar_time(sidecar, "rim_contact", frame_fps, start_frame, anim_len)
+	var land_t: float = _extract_sidecar_time(sidecar, "land", frame_fps, start_frame, anim_len)
+	if land_t < 0.0:
+		land_t = _extract_sidecar_time(sidecar, "follow_through", frame_fps, start_frame, anim_len)
+	var has_sidecar_release: bool = release_t >= 0.0
+
+	# Step B: Timeline markers exported from Blender .glb extras.
+	var has_marker_release: bool = false
+	if gather_t < 0.0:
+		gather_t = _first_marker_time(markers, "gather", anim_len)
+	if gather_t < 0.0:
+		gather_t = _first_marker_time(markers, "takeoff", anim_len)
+	if release_t < 0.0:
+		for m_key: String in ["release", "rim_contact", "slam"]:
+			var mr: float = _first_marker_time(markers, m_key, anim_len)
+			if mr >= 0.0:
+				release_t = mr
+				has_marker_release = true
+				break
+	if land_t < 0.0:
+		land_t = _first_marker_time(markers, "land", anim_len)
+	if land_t < 0.0:
+		land_t = _first_marker_time(markers, "follow_through", anim_len)
+
+	var authored_hand: float = detect_clip_authored_hand(anim, skel, clip_name, true)
+	var sc_hand: String = str(sidecar.get("shooting_hand", "")).strip_edges().to_lower()
+	if sc_hand == "left" or sc_hand == "l":
+		authored_hand = -1.0
+	elif sc_hand == "right" or sc_hand == "r":
+		authored_hand = 1.0
+
+	# Step C: Zero-setup 24-sample FK auto-detection (uses Ball_Bone/anchor apex if present, else peak hand).
+	if (release_t < 0.0 or gather_t < 0.0) and skel != null:
+		var sample_count: int = 24
+		var bone_count: int = skel.get_bone_count()
+		var r_hand_idx: int = _find_bone_flexible(skel, "RightHand")
+		var l_hand_idx: int = _find_bone_flexible(skel, "LeftHand")
+		var hips_idx: int = _find_bone_flexible(skel, "Hips")
+		var ball_bone_idx: int = find_ball_bone(skel) if has_ball_track else -1
+
+		var topo: Array[int] = _get_topological_bone_order(skel)
+		var rest_local_q: Array[Quaternion] = []
+		var rest_local_pos: Array[Vector3] = []
+		rest_local_q.resize(bone_count)
+		rest_local_pos.resize(bone_count)
+		for i: int in range(bone_count):
+			var lr: Transform3D = skel.get_bone_rest(i)
+			rest_local_q[i] = lr.basis.get_rotation_quaternion().normalized()
+			rest_local_pos[i] = lr.origin
+
+		var rot_tracks: Dictionary = {}
+		var pos_tracks: Dictionary = {}
+		var anchor_pos_track: int = -1
+		for i: int in range(anim.get_track_count()):
+			var ttype: Animation.TrackType = anim.track_get_type(i)
+			if ttype != Animation.TYPE_ROTATION_3D and ttype != Animation.TYPE_POSITION_3D:
+				continue
+			var raw_path: NodePath = anim.track_get_path(i)
+			var bname: String = _extract_bone_name(raw_path)
+			if bname.is_empty():
+				if has_ball_track and ttype == Animation.TYPE_POSITION_3D and _extract_node_leaf_name(raw_path) == BALL_ANCHOR_NAME:
+					anchor_pos_track = i
+				continue
+			var b_idx: int = _find_bone_flexible(skel, bname)
+			if b_idx < 0:
+				continue
+			if ttype == Animation.TYPE_ROTATION_3D and not rot_tracks.has(b_idx):
+				rot_tracks[b_idx] = i
+			elif ttype == Animation.TYPE_POSITION_3D and not pos_tracks.has(b_idx):
+				pos_tracks[b_idx] = i
+
+		var motion_scale: float = maxf(skel.motion_scale, 0.001)
+		var peak_ys: Array[float] = []
+		var hip_ys: Array[float] = []
+		peak_ys.resize(sample_count)
+		hip_ys.resize(sample_count)
+
+		for s: int in range(sample_count):
+			var st: float = (float(s) / float(sample_count - 1)) * anim_len
+			var g_rot: Array[Quaternion] = []
+			var g_pos: Array[Vector3] = []
+			g_rot.resize(bone_count)
+			g_pos.resize(bone_count)
+			for idx: int in topo:
+				var q_l: Quaternion = rest_local_q[idx]
+				if rot_tracks.has(idx):
+					q_l = anim.rotation_track_interpolate(int(rot_tracks[idx]), st).normalized()
+				var p_l: Vector3 = rest_local_pos[idx]
+				if pos_tracks.has(idx):
+					p_l = anim.position_track_interpolate(int(pos_tracks[idx]), st) * motion_scale
+				var parent_idx: int = skel.get_bone_parent(idx)
+				if parent_idx < 0:
+					g_rot[idx] = q_l
+					g_pos[idx] = p_l
+				else:
+					g_rot[idx] = (g_rot[parent_idx] * q_l).normalized()
+					g_pos[idx] = g_pos[parent_idx] + (Basis(g_rot[parent_idx]) * p_l)
+
+			if anchor_pos_track >= 0:
+				peak_ys[s] = anim.position_track_interpolate(anchor_pos_track, st).y
+			elif ball_bone_idx >= 0:
+				peak_ys[s] = g_pos[ball_bone_idx].y
+			else:
+				var ry: float = g_pos[r_hand_idx].y if r_hand_idx >= 0 else -INF
+				var ly: float = g_pos[l_hand_idx].y if l_hand_idx >= 0 else -INF
+				peak_ys[s] = ry if (authored_hand >= 0.0 and r_hand_idx >= 0) else (ly if l_hand_idx >= 0 else maxf(ry, ly))
+			hip_ys[s] = g_pos[hips_idx].y if hips_idx >= 0 else 0.0
+
+		if release_t < 0.0:
+			var best_s: int = -1
+			var best_y: float = -INF
+			for s: int in range(sample_count):
+				var st: float = (float(s) / float(sample_count - 1)) * anim_len
+				if st < anim_len * 0.22 or st > anim_len * 0.88:
+					continue
+				if peak_ys[s] > best_y:
+					best_y = peak_ys[s]
+					best_s = s
+			if best_s >= 0:
+				release_t = clampf((float(best_s) / float(sample_count - 1)) * anim_len, anim_len * 0.22, anim_len * 0.88)
+
+		if gather_t < 0.0 and release_t > 0.0:
+			var use_hips: bool = hips_idx >= 0 and _array_range(hip_ys) >= 0.015
+			var search_ys: Array[float] = hip_ys if use_hips else peak_ys
+			var low_s: int = -1
+			var low_y: float = INF
+			for s: int in range(sample_count):
+				var st: float = (float(s) / float(sample_count - 1)) * anim_len
+				if st >= release_t:
+					break
+				if search_ys[s] < low_y:
+					low_y = search_ys[s]
+					low_s = s
+			if low_s >= 0:
+				var raw_g: float = (float(low_s) / float(sample_count - 1)) * anim_len
+				gather_t = clampf(raw_g, 0.08, maxf(release_t * 0.65, 0.10))
+
+	if release_t < 0.0:
+		release_t = anim_len * (0.62 if is_dunk else 0.58)
+	if gather_t < 0.0:
+		gather_t = clampf(release_t * 0.45, 0.08, maxf(release_t * 0.65, 0.10))
+	if land_t < 0.0:
+		land_t = clampf(maxf(release_t + 0.12, anim_len * 0.82), release_t + 0.05, anim_len)
+
+	var timing_source: String = "sidecar" if has_sidecar_release else ("markers" if has_marker_release else "auto")
+	return {
+		"valid": true,
+		"clip_name": clip_name,
+		"timing_source": timing_source,
+		"authored_hand": authored_hand,
+		"gather_time": gather_t,
+		"release_time": release_t,
+		"land_time": land_t,
+		"length": anim_len,
+		"source_fps": effective_source_fps,
+		"has_ball_track": has_ball_track,
+	}
+
+
+static func _load_finish_sidecar(source_file_path: String, clip_name: String) -> Dictionary:
+	if source_file_path.is_empty():
+		return {}
+	var base_dir: String = source_file_path.get_base_dir()
+	var file_stem: String = source_file_path.get_file().get_basename()
+	var candidates: Array[String] = []
+	if not clip_name.is_empty():
+		candidates.append(base_dir.path_join(clip_name + ".finish.json"))
+	if not file_stem.is_empty():
+		var stem_cand: String = base_dir.path_join(file_stem + ".finish.json")
+		if not candidates.has(stem_cand):
+			candidates.append(stem_cand)
+
+	for cand: String in candidates:
+		var parsed: Dictionary = _parse_sidecar_file(cand)
+		if parsed.is_empty():
+			continue
+		var merged: Dictionary = parsed.duplicate(true)
+		if parsed.has("clips") and parsed["clips"] is Dictionary:
+			var clips_dict: Dictionary = parsed["clips"] as Dictionary
+			var low_clip: String = clip_name.to_lower()
+			var matched_clip: Dictionary = {}
+			if clips_dict.has(clip_name) and clips_dict[clip_name] is Dictionary:
+				matched_clip = clips_dict[clip_name] as Dictionary
+			else:
+				for k_v: Variant in clips_dict.keys():
+					if str(k_v).to_lower() == low_clip and clips_dict[k_v] is Dictionary:
+						matched_clip = clips_dict[k_v] as Dictionary
+						break
+			for ck_v: Variant in matched_clip.keys():
+				merged[ck_v] = matched_clip[ck_v]
+		return merged
+	return {}
+
+
 static func _load_jumpshot_sidecar(source_file_path: String, clip_name: String) -> Dictionary:
 	if source_file_path.is_empty():
 		return {}

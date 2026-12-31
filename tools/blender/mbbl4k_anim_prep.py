@@ -1,7 +1,7 @@
 bl_info = {
     "name": "MBBL4K Basketball Anim Prep",
     "author": "MBBL4K Tools",
-    "version": (0, 6, 0),
+    "version": (0, 7, 0),
     "blender": (4, 0, 0),
     "location": "View3D > Sidebar (N) > MBBL4K Anim",
     "description": "60 FPS humanoid mannequin with fingers + 4-limb IK spawner, deform Ball_Bone handoff tools, timeline marker & FPS metadata GLB export",
@@ -36,6 +36,12 @@ CLIP_PRESETS = {
     "DRIBBLE_R": ("anim_dribble_r_loop", 40, True, (0, 20, 40)),
     "DRIBBLE_L": ("anim_dribble_l_loop", 40, True, (0, 20, 40)),
     "JUMPSHOT": ("anim_jumpshot_form", 60, False, (10, 24, 34, 52)),
+    "LAYUP_RUNNING": ("anim_layup_running", 54, False, (10, 30, 44)),
+    "LAYUP_STANDING": ("anim_layup_standing", 48, False, (8, 26, 40)),
+    "LAYUP_FLOATER": ("anim_layup_floater", 46, False, (8, 22, 38)),
+    "LAYUP_REVERSE": ("anim_layup_reverse", 58, False, (10, 34, 48)),
+    "DUNK_RUNNING": ("anim_dunk_running", 60, False, (12, 36, 52)),
+    "DUNK_STANDING": ("anim_dunk_standing", 50, False, (10, 28, 42)),
     "OFFBALL_IDLE": ("anim_offball_idle", 120, True, (0, 60, 120)),
     "OFFBALL_WALK": ("anim_offball_walk", 48, True, (0, 12, 24, 36)),
     "OFFBALL_RUN": ("anim_offball_run", 36, True, (0, 9, 18, 27)),
@@ -437,6 +443,12 @@ class MBBL4K_AnimProps(bpy.types.PropertyGroup):
             ("DRIBBLE_R", "Dribble Loop (R)", "Right-hand dribble cycle"),
             ("DRIBBLE_L", "Dribble Loop (L)", "Left-hand dribble cycle"),
             ("JUMPSHOT", "Jumpshot Form", "Gather, elevation, release, follow-through"),
+            ("LAYUP_RUNNING", "Running Layup", "Driving finger roll / scoop layup (auto-mirrored L/R)"),
+            ("LAYUP_STANDING", "Standing Layup", "Close-range standing finish (auto-mirrored L/R)"),
+            ("LAYUP_FLOATER", "Floater / Runner", "Paint-lane high-arc floater (auto-mirrored L/R)"),
+            ("LAYUP_REVERSE", "Reverse Layup", "Baseline reverse finish (auto-mirrored L/R)"),
+            ("DUNK_RUNNING", "Running Dunk", "Driving dunk with RT Turbo (auto-mirrored L/R)"),
+            ("DUNK_STANDING", "Standing Dunk", "Close-range standing slam with RT Turbo"),
             ("OFFBALL_IDLE", "Offball Idle", "Ready stance without ball"),
             ("OFFBALL_WALK", "Offball Walk", "Jog/walk cut cycle"),
             ("OFFBALL_RUN", "Offball Run", "Sprint / slash cycle"),
@@ -826,6 +838,18 @@ class MBBL4K_OT_CreateClip(bpy.types.Operator):
             add_or_move_marker(action, "set_point", max(1, int(round(key_frames[1] * scale_f))))
             add_or_move_marker(action, "release", max(1, int(round(key_frames[2] * scale_f))))
             add_or_move_marker(action, "follow_through", max(1, int(round(key_frames[3] * scale_f))))
+        elif props.clip_preset in {
+            "LAYUP_RUNNING",
+            "LAYUP_STANDING",
+            "LAYUP_FLOATER",
+            "LAYUP_REVERSE",
+            "DUNK_RUNNING",
+            "DUNK_STANDING",
+        }:
+            scale_f = float(length) / float(max(1, default_len))
+            add_or_move_marker(action, "gather", max(1, int(round(key_frames[0] * scale_f))))
+            add_or_move_marker(action, "release", max(1, int(round(key_frames[1] * scale_f))))
+            add_or_move_marker(action, "follow_through", max(1, int(round(key_frames[2] * scale_f))))
         elif props.clip_preset in {"OFFBALL_WALK", "OFFBALL_RUN"}:
             add_or_move_marker(action, "plant_L", 1)
             add_or_move_marker(action, "plant_R", max(2, length // 2))

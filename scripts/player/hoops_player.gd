@@ -146,6 +146,7 @@ var _followthrough_timer: float = 0.0
 var _pump_fake_timer: float = 0.0
 
 # 3-Phase 1-2 Gather + Rim-Warped Drive Finish state
+var attributes: PlayerAttributes = PlayerAttributes.new()
 var _drive_elapsed: float = 0.0
 var _drive_duration: float = 0.68
 var _drive_start_pos: Vector3 = Vector3.ZERO
@@ -155,6 +156,12 @@ var _drive_ball_released: bool = false
 var _drive_landed_triggered: bool = false
 var _drive_finish_hand: int = 0 ## -1 = Left hand, 0 = Two-hand/Straight, +1 = Right hand
 var _drive_finish_style: FinishStyle = FinishStyle.FINGER_ROLL
+var _active_finish_slot: String = "layup_running"
+var _drive_uses_anim_timing: bool = false
+var _drive_raw_release_time: float = 0.40
+var _drive_takeoff_frac: float = 0.32
+var _drive_release_frac: float = 0.58
+var _drive_land_frac: float = 0.82
 
 # Modular 18-joint athletic rig (swap _rig with Blender .glb Skeleton3D in Phase 3!)
 var _rig: HoopsCharacterRig
@@ -190,6 +197,12 @@ func setup(court: BarangayCourt, ball: Basketball, cam: Camera3D) -> void:
 
 func get_rig() -> HoopsCharacterRig:
 	return _rig
+
+
+func apply_attributes(attr_dict: Dictionary) -> void:
+	if attributes == null:
+		attributes = PlayerAttributes.new()
+	attributes.apply_from_dict(attr_dict)
 
 
 func get_active_jumpshot() -> JumpShotData:
@@ -357,8 +370,9 @@ func _tick_free_move(delta: float, rs_vec: Vector2) -> void:
 	elif _is_protecting_ball:
 		base_speed = WALK_SPEED * 0.78
 
-	var target_vel: Vector3 = move_dir * (base_speed * dribble_package.speed_multiplier)
-	var accel_rate: float = ACCEL if move_dir.length() > 0.05 else DECEL
+	var speed_attr_mult: float = attributes.get_onball_speed_mult() if has_ball else attributes.get_offball_speed_mult()
+	var target_vel: Vector3 = move_dir * (base_speed * dribble_package.speed_multiplier * speed_attr_mult)
+	var accel_rate: float = (ACCEL if move_dir.length() > 0.05 else DECEL) * attributes.get_agility_accel_mult()
 	if _plant_timer > 0.0:
 		accel_rate *= 1.35 # Snappy hard plant grip on the court!
 	velocity.x = move_toward(velocity.x, target_vel.x, accel_rate * delta)
@@ -480,17 +494,17 @@ func _execute_rs_hold(dir: Vector2, turbo: bool, move_dir: Vector3, already_held
 	var rx: float = dir.x
 	var ry: float = dir.y
 
-	# 1. Close to rim + moving toward basket + holding RS UP / UP-LEFT / UP-RIGHT -> Directional Layup or Turbo Dunk!
-	if _is_in_rim_attack_zone(move_dir) and ry < -0.25:
+	# 1. Contextual Rim Finish (Standing Layup/Dunk, Floater, Reverse, Running Layup/Dunk)
+	var finish_pick: Dictionary = _pick_finish_slot(turbo, dir, false, move_dir)
+	var finish_slot_key: String = str(finish_pick.get("slot", ""))
+	if not finish_slot_key.is_empty():
 		var rim: Vector3 = court_ref.get_rim_position()
 		var finish_hand: int = 0
 		if rx < -0.34:
 			finish_hand = -1 # Left-hand layup / dunk
 		elif rx > 0.34:
 			finish_hand = 1  # Right-hand layup / dunk
-		var dist_to_rim: float = Vector2(rim.x - global_position.x, rim.z - global_position.z).length()
-		var do_dunk: bool = turbo and dist_to_rim <= 3.15
-		_start_drive_finish(do_dunk, rim, finish_hand)
+		_start_drive_finish(finish_slot_key, rim, finish_hand)
 		return
 
 	# 2. Perimeter / Post Hold RS -> Bank Shot (Up), Regular/Stepback (Down), Fadeaway (Left/Right)!
@@ -525,15 +539,58 @@ func _execute_rs_hold(dir: Vector2, turbo: bool, move_dir: Vector3, already_held
 
 
 func _initiate_button_shot(is_sprinting: bool, move_dir: Vector3) -> void:
-	# X button (or D / LMB): close driving triggers Layup / Turbo Dunk; perimeter enters Gather (quick tap = Pump Fake!)
-	if _is_in_rim_attack_zone(move_dir):
+	# X button (or D / LMB): close finish triggers contextual Layup / Turbo Dunk; perimeter enters Gather (quick tap = Pump Fake!)
+	var finish_pick: Dictionary = _pick_finish_slot(is_sprinting, Vector2(0.0, -1.0), true, move_dir)
+	var finish_slot_key: String = str(finish_pick.get("slot", ""))
+	if not finish_slot_key.is_empty():
 		var rim: Vector3 = court_ref.get_rim_position()
-		var dist_to_rim: float = Vector2(rim.x - global_position.x, rim.z - global_position.z).length()
 		var finish_hand: int = 1 if dribble_hand > 0.0 else -1
-		_start_drive_finish(is_sprinting and dist_to_rim <= 3.0, rim, finish_hand)
+		_start_drive_finish(finish_slot_key, rim, finish_hand)
 		return
 
 	_begin_jump_shot_gather(false, 0.0, ShotSolver.ShotKind.REGULAR, Vector3.ZERO, 0.0)
+
+
+func _pick_finish_slot(want_turbo: bool, rs_dir: Vector2, is_button: bool, move_dir: Vector3) -> Dictionary:
+	var rim: Vector3 = court_ref.get_rim_position()
+	var to_rim_flat := Vector3(rim.x - global_position.x, 0.0, rim.z - global_position.z)
+	var dist_to_rim: float = to_rim_flat.length()
+	if dist_to_rim < 0.1:
+		return {"slot": "", "is_dunk": false}
+
+	var horiz_speed: float = Vector2(velocity.x, velocity.z).length()
+	var moving_toward_rim: bool = move_dir.length() > 0.15 and move_dir.normalized().dot(to_rim_flat.normalized()) > 0.35
+
+	# 1. Standing close finishes (under or right beside the rim)
+	if dist_to_rim <= 1.85 and horiz_speed < 1.35:
+		var allow_standing: bool = (rs_dir.y < -0.25) if not is_button else (want_turbo or dist_to_rim <= 1.65)
+		if allow_standing:
+			if want_turbo and attributes.can_standing_dunk():
+				return {"slot": "dunk_standing", "is_dunk": true}
+			return {"slot": "layup_standing", "is_dunk": false}
+
+	# 2. Floater / runner in the paint lane (driving without turbo)
+	if moving_toward_rim and not want_turbo and dist_to_rim >= 2.25 and dist_to_rim <= 4.15:
+		var want_rs_floater: bool = (not is_button) and (rs_dir.y > 0.35 or (rs_dir.y < -0.25 and absf(rs_dir.x) <= 0.34 and dist_to_rim > 2.45))
+		if want_rs_floater:
+			return {"slot": "layup_floater", "is_dunk": false}
+
+	# Driving zone requires RS held up (toward rim) or X button press.
+	if not moving_toward_rim or dist_to_rim > 3.55:
+		return {"slot": "", "is_dunk": false}
+	if not is_button and rs_dir.y >= -0.25:
+		return {"slot": "", "is_dunk": false}
+
+	# 3. Baseline reverse layup (approaching parallel to the baseline)
+	var along_baseline: bool = absf(global_position.z - rim.z) <= 1.15 and absf(global_position.x - rim.x) >= 0.85
+	var straight_dunk_intent: bool = want_turbo and dist_to_rim <= 3.25 and attributes.can_driving_dunk() and absf(global_position.z - rim.z) > 0.75
+	if along_baseline and not straight_dunk_intent:
+		return {"slot": "layup_reverse", "is_dunk": false}
+
+	# 4. Standard driving dunk (attribute + turbo gated) or running layup
+	if want_turbo and dist_to_rim <= 3.25 and attributes.can_driving_dunk():
+		return {"slot": "dunk_running", "is_dunk": true}
+	return {"slot": "layup_running", "is_dunk": false}
 
 
 func _begin_jump_shot_gather(
@@ -629,7 +686,7 @@ func _start_crossover(target_hand: float, move_dir: Vector3) -> void:
 
 	var right_vec: Vector3 = _get_hoop_right_vector()
 	var burst_dir: Vector3 = (right_vec * dribble_hand + move_dir * 0.65).normalized()
-	_move_burst_vel = burst_dir * dribble_package.crossover_burst_speed
+	_move_burst_vel = burst_dir * (dribble_package.crossover_burst_speed * attributes.get_ball_handle_burst_mult())
 	ball_ref.play_dribble_bounce_sfx(-2.0)
 	move_triggered.emit("CROSSOVER RIGHT" if target_hand > 0.0 else "CROSSOVER LEFT")
 
@@ -645,7 +702,7 @@ func _start_hesitation(target_hand: float, move_dir: Vector3) -> void:
 
 	var right_vec: Vector3 = _get_hoop_right_vector()
 	var burst_dir: Vector3 = (right_vec * target_hand * 0.65 + move_dir * 0.55).normalized()
-	_move_burst_vel = burst_dir * (dribble_package.crossover_burst_speed * 0.72)
+	_move_burst_vel = burst_dir * (dribble_package.crossover_burst_speed * 0.72 * attributes.get_ball_handle_burst_mult())
 	ball_ref.play_dribble_bounce_sfx(-3.0)
 	move_triggered.emit("HESITATION")
 
@@ -661,7 +718,7 @@ func _start_in_and_out(move_dir: Vector3) -> void:
 	var right_vec: Vector3 = _get_hoop_right_vector()
 	var fwd_vec: Vector3 = _get_hoop_forward_vector()
 	var burst_dir: Vector3 = (right_vec * dribble_hand * 0.85 + fwd_vec * 0.65 + move_dir * 0.45).normalized()
-	_move_burst_vel = burst_dir * (dribble_package.crossover_burst_speed * 1.05)
+	_move_burst_vel = burst_dir * (dribble_package.crossover_burst_speed * 1.05 * attributes.get_ball_handle_burst_mult())
 	ball_ref.play_dribble_bounce_sfx(-2.2)
 	move_triggered.emit("IN & OUT")
 
@@ -678,7 +735,7 @@ func _start_behind_the_back(target_hand: float, move_dir: Vector3) -> void:
 	var right_vec: Vector3 = _get_hoop_right_vector()
 	var to_hoop: Vector3 = _get_hoop_forward_vector()
 	var burst_dir: Vector3 = (right_vec * target_hand * 1.05 + to_hoop * 0.45 + move_dir * 0.5).normalized()
-	_move_burst_vel = burst_dir * (dribble_package.crossover_burst_speed * 1.08)
+	_move_burst_vel = burst_dir * (dribble_package.crossover_burst_speed * 1.08 * attributes.get_ball_handle_burst_mult())
 	ball_ref.play_dribble_bounce_sfx(-1.5)
 	move_triggered.emit("BEHIND THE BACK")
 
@@ -694,7 +751,7 @@ func _start_stepback_dribble() -> void:
 	var back_vec: Vector3 = -_get_hoop_forward_vector()
 	var right_vec: Vector3 = _get_hoop_right_vector()
 	var burst_dir: Vector3 = (back_vec * 1.15 + right_vec * dribble_hand * 0.25).normalized()
-	_move_burst_vel = burst_dir * (dribble_package.crossover_burst_speed * 1.18)
+	_move_burst_vel = burst_dir * (dribble_package.crossover_burst_speed * 1.18 * attributes.get_ball_handle_burst_mult())
 	ball_ref.play_dribble_bounce_sfx(-1.5)
 	move_triggered.emit("STEPBACK ESCAPE")
 
@@ -916,6 +973,11 @@ func _release_jump_shot(js: JumpShotData, graded_hold_time: float) -> void:
 	var release_world: Vector3 = ball_ref.global_position if ball_ref != null else fallback_release
 	release_world.y = maxf(release_world.y, Basketball.BALL_RADIUS + 0.15)
 
+	var rim_pos: Vector3 = court_ref.get_rim_position()
+	var dist_2d: float = Vector2(global_position.x - rim_pos.x, global_position.z - rim_pos.z).length()
+	var is_three: bool = court_ref.court_data.is_three_pointer(global_position)
+	var shot_rating: float = attributes.get_jump_shot_rating(is_three, dist_2d, _active_shot_kind)
+
 	var plan: ShotSolver.ShotPlan = ShotSolver.evaluate_jump_shot(
 		release_world,
 		global_position,
@@ -924,7 +986,8 @@ func _release_jump_shot(js: JumpShotData, graded_hold_time: float) -> void:
 		graded_hold_time,
 		_shot_gather_speed,
 		_gravity,
-		_active_shot_kind
+		_active_shot_kind,
+		shot_rating
 	)
 
 	has_ball = false
@@ -967,24 +1030,51 @@ func _tick_jump_shot_followthrough(delta: float) -> void:
 		state = PlayerState.FREE_MOVE
 
 
-func _start_drive_finish(is_dunk: bool, rim: Vector3, finish_hand: int = 0) -> void:
+func _start_drive_finish(finish_slot_key: String, rim: Vector3, finish_hand: int = 0) -> void:
+	var is_dunk: bool = finish_slot_key.begins_with("dunk_")
+	var is_standing: bool = finish_slot_key == "layup_standing" or finish_slot_key == "dunk_standing"
+	var is_floater: bool = finish_slot_key == "layup_floater"
+	var is_reverse: bool = finish_slot_key == "layup_reverse"
+
 	state = PlayerState.DUNK_DRIVE if is_dunk else PlayerState.LAYUP_DRIVE
+	_active_finish_slot = finish_slot_key
 	_is_triple_threat = false
 	_is_posting_up = false
 	_drive_elapsed = 0.0
-	_drive_duration = 0.70 if is_dunk else 0.64
 	_drive_ball_released = false
 	_drive_landed_triggered = false
 	_drive_finish_hand = finish_hand
 	_drive_start_pos = global_position
 	_begin_ball_handoff_blend()
+	shot_meter_changed.emit(false, 0.0, 0.65, 0.05, false)
 
-	# Pick authentic 2K14 finish style based on hand choice & approach speed!
+	# Sync drive phases & release trigger to animation markers / sidecar / auto-detected apex.
+	if _rig != null and _rig.has_finish_profile(finish_slot_key):
+		var prof: Dictionary = _rig.get_finish_profile(finish_slot_key)
+		var anim_len: float = maxf(float(prof.get("length", 0.70 if is_dunk else 0.64)), 0.35)
+		var g_t: float = float(prof.get("gather_time", anim_len * 0.30))
+		var r_t: float = float(prof.get("release_time", anim_len * 0.58))
+		var l_t: float = float(prof.get("land_time", anim_len * 0.82))
+		_drive_duration = anim_len
+		_drive_raw_release_time = float(prof.get("raw_release_time", r_t))
+		_drive_uses_anim_timing = true
+		_drive_takeoff_frac = clampf(g_t / anim_len, 0.10, 0.55)
+		_drive_release_frac = clampf(r_t / anim_len, _drive_takeoff_frac + 0.08, 0.88)
+		_drive_land_frac = clampf(l_t / anim_len, _drive_release_frac + 0.06, 0.96)
+	else:
+		_drive_duration = 0.70 if is_dunk else (0.58 if is_standing else 0.64)
+		_drive_uses_anim_timing = false
+		_drive_takeoff_frac = 0.24 if is_standing else 0.32
+		_drive_release_frac = 0.52 if is_floater else (0.62 if is_dunk else 0.58)
+		_drive_land_frac = 0.82
+		_drive_raw_release_time = _drive_duration * _drive_release_frac
+
+	# Pick authentic 2K14 procedural finish style based on finish type, hand choice & approach speed!
 	var entry_speed: float = Vector2(velocity.x, velocity.z).length()
 	if is_dunk:
-		if entry_speed >= 5.8 and finish_hand == 0:
+		if not is_standing and entry_speed >= 5.8 and finish_hand == 0:
 			_drive_finish_style = FinishStyle.WINDMILL_SLAM
-		elif finish_hand == 0:
+		elif finish_hand == 0 or is_standing:
 			_drive_finish_style = FinishStyle.TWO_HAND_TOMAHAWK
 		else:
 			_drive_finish_style = FinishStyle.ONE_HAND_TOMAHAWK
@@ -992,102 +1082,140 @@ func _start_drive_finish(is_dunk: bool, rim: Vector3, finish_hand: int = 0) -> v
 		_drive_finish_style = FinishStyle.FINGER_ROLL if finish_hand == 0 else FinishStyle.SCOOP_LAYUP
 
 	var to_rim: Vector3 = Vector3(rim.x - global_position.x, 0.0, rim.z - global_position.z)
-	var dir: Vector3 = to_rim.normalized() if to_rim.length() > 0.05 else Vector3(0.0, 0.0, -1.0)
+	var dist_to_rim: float = to_rim.length()
+	var dir: Vector3 = to_rim.normalized() if dist_to_rim > 0.05 else Vector3(0.0, 0.0, -1.0)
 	var right_vec: Vector3 = dir.cross(Vector3.UP).normalized()
 
-	# 2K14 Motion Warping:
-	# Step 1-2 gather carries the player smoothly to the takeoff spot, then aerial flight warps directly to the rim!
-	var side_offset: Vector3 = right_vec * (float(finish_hand) * (0.36 if not is_dunk else 0.18))
-	var landing_offset: float = 0.36 if is_dunk else 0.78
-	_drive_target_pos = Vector3(rim.x, 0.0, rim.z) - dir * landing_offset + side_offset
-	_drive_takeoff_pos = _drive_start_pos.lerp(_drive_target_pos, 0.42)
+	# Tailored 2K14 motion warping per finish slot
+	if is_standing:
+		var stand_offset: float = 0.42 if is_dunk else 0.76
+		var stand_target: Vector3 = Vector3(rim.x, 0.0, rim.z) - dir * stand_offset
+		_drive_target_pos = _drive_start_pos.lerp(stand_target, 0.32)
+		_drive_takeoff_pos = _drive_start_pos.lerp(_drive_target_pos, 0.35)
+	elif is_floater:
+		var float_dist: float = maxf(dist_to_rim - 0.95, 1.85)
+		_drive_target_pos = Vector3(rim.x, 0.0, rim.z) - dir * float_dist
+		_drive_takeoff_pos = _drive_start_pos.lerp(_drive_target_pos, 0.55)
+	elif is_reverse:
+		var cross_sign: float = -1.0 if global_position.x >= rim.x else 1.0
+		_drive_target_pos = Vector3(rim.x + cross_sign * 0.72, 0.0, rim.z + 0.55)
+		_drive_takeoff_pos = _drive_start_pos.lerp(_drive_target_pos, 0.45)
+	else:
+		var side_offset: Vector3 = right_vec * (float(finish_hand) * (0.36 if not is_dunk else 0.18))
+		var landing_offset: float = 0.36 if is_dunk else 0.78
+		_drive_target_pos = Vector3(rim.x, 0.0, rim.z) - dir * landing_offset + side_offset
+		_drive_takeoff_pos = _drive_start_pos.lerp(_drive_target_pos, 0.42)
+
 	rotation.y = atan2(-dir.x, -dir.z)
 	velocity = Vector3.ZERO
 
 
 func _tick_drive_finish(delta: float, is_dunk: bool) -> void:
 	_drive_elapsed += delta
-	var t: float = clampf(_drive_elapsed / _drive_duration, 0.0, 1.0)
+	var t: float = clampf(_drive_elapsed / maxf(_drive_duration, 0.1), 0.0, 1.0)
 	var rim: Vector3 = court_ref.get_rim_position()
+	var vert_mult: float = attributes.get_vertical_jump_mult()
+	var is_standing: bool = _active_finish_slot == "layup_standing" or _active_finish_slot == "dunk_standing"
+	var is_floater: bool = _active_finish_slot == "layup_floater"
 
-	# 3-Phase NBA 2K14 Drive Motion:
-	# 0.00 -> 0.32 : 1-2 Gather Footwork on court floor
-	# 0.32 -> 0.80 : Rim-Warped Aerial Flight (hand locks right onto rim apex!)
-	# 0.80 -> 1.00 : Athletic Rim Touchdown & Knee Squash Absorption
-	var takeoff_t: float = 0.32
-	var land_t: float = 0.80
+	# 3-Phase NBA 2K14 Drive Motion synced to clip gather/takeoff/land fractions
+	var takeoff_t: float = _drive_takeoff_frac
+	var land_t: float = _drive_land_frac
 
 	if t < takeoff_t:
-		var g_t: float = t / takeoff_t
+		var g_t: float = t / maxf(takeoff_t, 0.01)
 		global_position = _drive_start_pos.lerp(_drive_takeoff_pos, ease(g_t, 0.85))
 		_jump_offset_y = 0.0
 	elif t < land_t:
-		var air_t: float = (t - takeoff_t) / (land_t - takeoff_t)
+		var air_t: float = (t - takeoff_t) / maxf(land_t - takeoff_t, 0.01)
 		global_position = _drive_takeoff_pos.lerp(_drive_target_pos, ease(air_t, -1.35))
 		var peak_jump: float = 1.24 if is_dunk else 0.82
-		if _drive_finish_style == FinishStyle.WINDMILL_SLAM:
+		if is_dunk and is_standing:
+			peak_jump = 1.05
+		elif _drive_finish_style == FinishStyle.WINDMILL_SLAM:
 			peak_jump = 1.32
-		_jump_offset_y = sin(air_t * PI) * peak_jump
+		elif is_floater:
+			peak_jump = 0.56
+		elif is_standing:
+			peak_jump = 0.62
+		_jump_offset_y = sin(air_t * PI) * peak_jump * vert_mult
 	else:
 		global_position = _drive_target_pos
 		_jump_offset_y = 0.0
 		if not _drive_landed_triggered:
 			_drive_landed_triggered = true
-			_landing_squash = 1.0 if is_dunk else 0.75
+			_landing_squash = 1.0 if is_dunk else (0.55 if is_floater else 0.75)
 
 	global_position.y = 0.0
 	_face_hoop(delta * 20.0)
 
-	var release_t: float = 0.62 if is_dunk else 0.58
-	if not _drive_ball_released and t >= release_t:
+	var should_release: bool = false
+	if _drive_uses_anim_timing and _rig != null:
+		var safety_ceiling: float = minf(_drive_release_frac + 0.14, 0.94)
+		var anim_past_release: bool = t >= maxf(_drive_takeoff_frac * 0.45, 0.08) and _rig.get_active_anim_position() >= _drive_raw_release_time - 0.012
+		should_release = anim_past_release or t >= safety_ceiling
+	else:
+		should_release = t >= _drive_release_frac
+
+	if not _drive_ball_released and should_release:
 		_drive_ball_released = true
 		has_ball = false
 
+		var fallback_release: Vector3 = _rig.get_finish_ball_world_pos(_active_finish_slot, 1.0, _drive_finish_hand) if _rig != null else (global_position + Vector3(0.0, _jump_offset_y + 2.0, 0.0))
+		var release_pos: Vector3 = ball_ref.global_position if ball_ref != null else fallback_release
+		release_pos.y = maxf(release_pos.y, Basketball.BALL_RADIUS + 0.15)
+
 		if is_dunk:
-			var dunk_label: String = "TWO-HAND TOMAHAWK!"
-			if _drive_finish_style == FinishStyle.WINDMILL_SLAM:
-				dunk_label = "WINDMILL SLAM!"
-			elif _drive_finish_hand < 0:
-				dunk_label = "LEFT-HAND TOMAHAWK!"
-			elif _drive_finish_hand > 0:
-				dunk_label = "RIGHT-HAND TOMAHAWK!"
+			var dunk_label: String = "STANDING DUNK!" if _active_finish_slot == "dunk_standing" else "TWO-HAND TOMAHAWK!"
+			if _active_finish_slot != "dunk_standing":
+				if _drive_finish_style == FinishStyle.WINDMILL_SLAM:
+					dunk_label = "WINDMILL SLAM!"
+				elif _drive_finish_hand < 0:
+					dunk_label = "LEFT-HAND TOMAHAWK!"
+				elif _drive_finish_hand > 0:
+					dunk_label = "RIGHT-HAND TOMAHAWK!"
 
-			var plan := ShotSolver.ShotPlan.new()
-			plan.shot_kind = ShotSolver.ShotKind.DUNK
-			plan.outcome = ShotSolver.Outcome.SWISH
-			plan.is_make = true
-			plan.is_green = true
-			plan.is_dunk = true
-			plan.grade_label = dunk_label
-			plan.grade_color = Color(1.0, 0.78, 0.18)
-			plan.target_pos = rim
-			plan.launch_velocity = Vector3(0.0, -6.2, 0.0)
-			plan.backspin_rad_sec = 4.0
-
-			ball_ref.launch_shot(rim + Vector3(0.0, 0.14, 0.0), plan, court_ref.hoop)
-			court_ref.hoop.trigger_net_swish(1.0)
-			if _sfx_player != null and _sfx_dunk != null:
-				_sfx_player.stream = _sfx_dunk
-				_sfx_player.volume_db = -1.5
-				_sfx_player.pitch_scale = randf_range(0.96, 1.05)
-				_sfx_player.play()
-			shot_released.emit(plan)
-			dunk_slammed.emit()
+			var dunk_chance: float = attributes.get_dunk_make_chance(_active_finish_slot == "dunk_standing")
+			var dunk_plan: ShotSolver.ShotPlan = ShotSolver.build_dunk_plan(
+				release_pos,
+				court_ref.court_data,
+				dunk_chance,
+				dunk_label,
+				_gravity
+			)
+			ball_ref.launch_shot(release_pos, dunk_plan, court_ref.hoop)
+			if dunk_plan.is_make:
+				court_ref.hoop.trigger_net_swish(1.0)
+				if _sfx_player != null and _sfx_dunk != null:
+					_sfx_player.stream = _sfx_dunk
+					_sfx_player.volume_db = -1.5
+					_sfx_player.pitch_scale = randf_range(0.96, 1.05)
+					_sfx_player.play()
+				dunk_slammed.emit()
+			shot_released.emit(dunk_plan)
 		else:
 			var layup_label: String = "FINGER ROLL"
-			if _drive_finish_hand < 0:
-				layup_label = "LEFT SCOOP LAYUP"
-			elif _drive_finish_hand > 0:
-				layup_label = "RIGHT SCOOP LAYUP"
+			match _active_finish_slot:
+				"layup_standing":
+					layup_label = "STANDING LAYUP"
+				"layup_floater":
+					layup_label = "FLOATER"
+				"layup_reverse":
+					layup_label = "REVERSE LAYUP"
+				_:
+					if _drive_finish_hand < 0:
+						layup_label = "LEFT SCOOP LAYUP"
+					elif _drive_finish_hand > 0:
+						layup_label = "RIGHT SCOOP LAYUP"
 
-			var release_pos: Vector3 = ball_ref.global_position if ball_ref != null else (global_position + Vector3(0.0, _jump_offset_y + 2.18, 0.0))
-			release_pos.y = maxf(release_pos.y, global_position.y + _jump_offset_y + 1.95)
+			var layup_chance: float = attributes.get_layup_make_chance(_active_finish_slot)
 			var layup_plan: ShotSolver.ShotPlan = ShotSolver.build_layup_plan(
 				release_pos,
 				court_ref.court_data,
-				0.90,
+				layup_chance,
 				layup_label,
-				_gravity
+				_gravity,
+				is_floater
 			)
 			ball_ref.launch_shot(release_pos, layup_plan, court_ref.hoop)
 			shot_released.emit(layup_plan)
@@ -1214,17 +1342,11 @@ func _update_controlled_ball(delta: float) -> void:
 
 		PlayerState.LAYUP_DRIVE, PlayerState.DUNK_DRIVE:
 			var drive_t: float = clampf(_drive_elapsed / maxf(_drive_duration, 0.1), 0.0, 1.0)
-			if drive_t < 0.32:
-				# Secure 2-hand ball tuck during 1-2 gather steps!
-				ball_ref.set_controlled_transform(_rig.get_two_hand_ball_world_pos())
-			elif _drive_finish_style == FinishStyle.WINDMILL_SLAM:
-				ball_ref.set_controlled_transform(_rig.get_right_hand_world_pos() + Vector3(0.0, 0.04, 0.0))
-			elif _drive_finish_hand < 0:
-				ball_ref.set_controlled_transform(_rig.get_left_hand_world_pos() + Vector3(0.0, 0.06, 0.0))
-			elif _drive_finish_hand > 0:
-				ball_ref.set_controlled_transform(_rig.get_right_hand_world_pos() + Vector3(0.0, 0.06, 0.0))
-			else:
-				ball_ref.set_controlled_transform(_rig.get_two_hand_ball_world_pos() + Vector3(0.0, 0.06, 0.0))
+			var gather_prog: float = clampf(drive_t / maxf(_drive_release_frac, 0.18), 0.0, 1.0)
+			var target_finish_pos: Vector3 = _rig.get_finish_ball_world_pos(_active_finish_slot, gather_prog, _drive_finish_hand)
+			if _handoff_ball_blend_t < 1.0:
+				target_finish_pos = _handoff_ball_start_pos.lerp(target_finish_pos, h_blend)
+			ball_ref.set_controlled_transform(target_finish_pos)
 
 
 func _update_procedural_rig(delta: float) -> void:
@@ -1283,6 +1405,7 @@ func _update_procedural_rig(delta: float) -> void:
 		"shot_clamp_at_release": _shot_clamp_at_release,
 		"last_shot_green": _last_shot_green,
 		"drive_t": clampf(_drive_elapsed / maxf(_drive_duration, 0.1), 0.0, 1.0),
+		"finish_slot": _active_finish_slot,
 		"finish_hand": _drive_finish_hand,
 		"finish_style": _drive_finish_style,
 		"jump_y": _jump_offset_y,

@@ -48,6 +48,14 @@ var _idle_breath: float = 0.0
 const DEFAULT_MODEL_PATH: String = "res://assets/characters/adam.glb"
 const FALLBACK_JUMPSHOT_EXT: String = "ext:res://assets/animations/jumpshot_stickman.tres"
 const CUSTOM_ANIM_LIB_NAME: StringName = &"custom"
+const FINISH_SLOT_KEYS: Array[String] = [
+	"layup_running",
+	"layup_standing",
+	"layup_floater",
+	"layup_reverse",
+	"dunk_running",
+	"dunk_standing",
+]
 
 var active_model_id: String = ""
 var _model: Node3D
@@ -75,6 +83,7 @@ var _slot_meta_mirror: Dictionary = {}
 var _slot_source_fps: Dictionary = {}
 var _slot_fps_scale: Dictionary = {}
 var _shot_profiles: Dictionary = {}
+var _finish_profiles: Dictionary = {}
 var _active_slot_key: String = ""
 var _active_slot_mirrored: bool = false
 var _active_shot_slot_key: String = "jumpshot"
@@ -119,6 +128,7 @@ func set_character_model(entry: CharacterLibrary.ModelEntry) -> bool:
 	_slot_source_fps.clear()
 	_slot_fps_scale.clear()
 	_shot_profiles.clear()
+	_finish_profiles.clear()
 	_active_slot_key = ""
 	_active_slot_mirrored = false
 	_active_shot_slot_key = "jumpshot"
@@ -227,6 +237,7 @@ func apply_animation_config(config: Dictionary) -> void:
 	_slot_source_fps.clear()
 	_slot_fps_scale.clear()
 	_shot_profiles.clear()
+	_finish_profiles.clear()
 	_active_slot_key = ""
 	_active_slot_mirrored = false
 	_active_shot_slot_key = "jumpshot"
@@ -293,10 +304,15 @@ func apply_animation_config(config: Dictionary) -> void:
 	if not move_id.is_empty():
 		_resolve_slot("move", move_id, true, anim_root)
 
-	# 5. Layup / Dunk Finish (Optional)
-	var finish_id: String = str(config.get("anim_finish", ""))
-	if not finish_id.is_empty():
-		_resolve_slot("finish", finish_id, false, anim_root)
+	# 5. Layup & Dunk Finish Slots (Optional, Auto-Mirrored)
+	var legacy_finish_id: String = str(config.get("anim_finish", ""))
+	for fkey: String in FINISH_SLOT_KEYS:
+		var setting_key: String = "anim_%s" % fkey
+		var fid: String = str(config.get(setting_key, ""))
+		if fid.is_empty() and fkey == "layup_running" and not legacy_finish_id.is_empty():
+			fid = legacy_finish_id
+		if not fid.is_empty():
+			_resolve_slot(fkey, fid, false, anim_root)
 
 	# Switch immediately to the active idle animation so changes are visible right away.
 	var initial_key: String = "idle_ball" if _last_anim_has_ball else "idle_offball"
@@ -316,9 +332,9 @@ func preview_slot(slot_key: String) -> void:
 	var effective_slot: String = slot_key
 	var resolved: String = str(_slot_resolved.get(slot_key, ""))
 	if resolved.is_empty():
-		if slot_key == "finish":
-			effective_slot = "jumpshot"
-			resolved = str(_slot_resolved.get("jumpshot", ""))
+		if slot_key == "finish" or FINISH_SLOT_KEYS.has(slot_key):
+			effective_slot = _resolve_finish_slot_key("layup_running" if slot_key == "finish" else slot_key)
+			resolved = str(_slot_resolved.get(effective_slot, ""))
 		elif slot_key == "move":
 			effective_slot = "idle_ball"
 			resolved = str(_slot_resolved.get("idle_ball", ""))
@@ -391,8 +407,8 @@ func _resolve_slot(slot_key: String, anim_id: String, is_looping: bool, anim_roo
 				_slot_resolved[slot_key] = native_name
 				_slot_has_hip_jump[slot_key] = CharacterLibrary.animation_has_vertical_hip_motion(anim_obj, _model_skel)
 				_slot_meta[slot_key] = CharacterLibrary.analyze_dribble_clip(anim_obj, _model_skel, native_name)
-				if slot_key == "finish":
-					(_slot_meta[slot_key] as Dictionary)["hand"] = CharacterLibrary.detect_clip_authored_hand(anim_obj, _model_skel, native_name, true)
+				if FINISH_SLOT_KEYS.has(slot_key):
+					_store_finish_profile(slot_key, anim_obj, native_name, _active_model_path, src_fps)
 				_build_mirrored_slot(slot_key, anim_obj, anim_root)
 				if slot_key == "jumpshot" or slot_key.begins_with("jumpshot_"):
 					_store_jumpshot_profile(slot_key, anim_id, anim_obj, native_name, _active_model_path, anim_root, src_fps)
@@ -412,8 +428,8 @@ func _resolve_slot(slot_key: String, anim_id: String, is_looping: bool, anim_roo
 				_slot_resolved[slot_key] = lib_name
 				_slot_has_hip_jump[slot_key] = CharacterLibrary.animation_has_vertical_hip_motion(retargeted, _model_skel)
 				_slot_meta[slot_key] = CharacterLibrary.analyze_dribble_clip(retargeted, _model_skel, base_clip)
-				if slot_key == "finish":
-					(_slot_meta[slot_key] as Dictionary)["hand"] = CharacterLibrary.detect_clip_authored_hand(retargeted, _model_skel, base_clip, true)
+				if FINISH_SLOT_KEYS.has(slot_key):
+					_store_finish_profile(slot_key, retargeted, base_clip, file_path, src_fps_ext)
 				_build_mirrored_slot(slot_key, retargeted, anim_root)
 				if slot_key == "jumpshot" or slot_key.begins_with("jumpshot_"):
 					_store_jumpshot_profile(slot_key, anim_id, retargeted, base_clip, file_path, anim_root, src_fps_ext)
@@ -437,8 +453,8 @@ func _resolve_slot(slot_key: String, anim_id: String, is_looping: bool, anim_roo
 				_slot_resolved[slot_key] = lib_name_glb
 				_slot_has_hip_jump[slot_key] = CharacterLibrary.animation_has_vertical_hip_motion(retargeted_glb, _model_skel)
 				_slot_meta[slot_key] = CharacterLibrary.analyze_dribble_clip(retargeted_glb, _model_skel, clip_name)
-				if slot_key == "finish":
-					(_slot_meta[slot_key] as Dictionary)["hand"] = CharacterLibrary.detect_clip_authored_hand(retargeted_glb, _model_skel, clip_name, true)
+				if FINISH_SLOT_KEYS.has(slot_key):
+					_store_finish_profile(slot_key, retargeted_glb, clip_name, glb_path, src_fps_glb)
 				_build_mirrored_slot(slot_key, retargeted_glb, anim_root)
 				if slot_key == "jumpshot" or slot_key.begins_with("jumpshot_"):
 					_store_jumpshot_profile(slot_key, anim_id, retargeted_glb, clip_name, glb_path, anim_root, src_fps_glb)
@@ -448,6 +464,88 @@ func _resolve_slot(slot_key: String, anim_id: String, is_looping: bool, anim_roo
 	return false
 
 
+func _store_finish_profile(
+	slot_key: String,
+	anim_obj: Animation,
+	clip_name: String,
+	source_path: String,
+	source_fps: float
+) -> void:
+	var is_dunk: bool = slot_key.begins_with("dunk_")
+	var fprof: Dictionary = CharacterLibrary.analyze_finish_clip(anim_obj, _model_skel, clip_name, source_path, source_fps, is_dunk)
+	var override_fps: float = float(fprof.get("source_fps", 0.0))
+	if override_fps > 0.0:
+		_record_slot_fps(slot_key, override_fps)
+	_finish_profiles[slot_key] = fprof
+	if _slot_meta.has(slot_key) and _slot_meta[slot_key] is Dictionary:
+		(_slot_meta[slot_key] as Dictionary)["hand"] = float(fprof.get("authored_hand", 1.0))
+
+
+func _resolve_finish_slot_key(requested_slot: String) -> String:
+	if _slot_resolved.has(requested_slot) and not str(_slot_resolved[requested_slot]).is_empty():
+		return requested_slot
+	if requested_slot == "dunk_standing" and _slot_resolved.has("dunk_running") and not str(_slot_resolved["dunk_running"]).is_empty():
+		return "dunk_running"
+	if requested_slot != "layup_running" and _slot_resolved.has("layup_running") and not str(_slot_resolved["layup_running"]).is_empty():
+		return "layup_running"
+	return "jumpshot"
+
+
+func has_finish_profile(requested_slot: String = "layup_running") -> bool:
+	if _model == null:
+		return false
+	var rk: String = _resolve_finish_slot_key(requested_slot)
+	return _finish_profiles.has(rk) and bool((_finish_profiles[rk] as Dictionary).get("valid", false))
+
+
+func get_finish_profile(requested_slot: String = "layup_running") -> Dictionary:
+	var rk: String = _resolve_finish_slot_key(requested_slot)
+	if not _finish_profiles.has(rk):
+		return {"valid": false, "resolved_slot": rk}
+	var src: Dictionary = _finish_profiles[rk] as Dictionary
+	var out: Dictionary = src.duplicate(true)
+	var base_fps_scale: float = float(_slot_fps_scale.get(rk, 1.0))
+	var spd: float = maxf(base_fps_scale, 0.25)
+	out["resolved_slot"] = rk
+	out["fps_scale"] = base_fps_scale
+	out["raw_release_time"] = float(src.get("release_time", 0.45))
+	out["gather_time"] = float(src.get("gather_time", 0.20)) / spd
+	out["release_time"] = float(src.get("release_time", 0.45)) / spd
+	out["land_time"] = float(src.get("land_time", 0.65)) / spd
+	out["length"] = float(src.get("length", 0.80)) / spd
+	return out
+
+
+func get_finish_ball_world_pos(requested_slot: String, gather_progress: float, finish_hand: int) -> Vector3:
+	if _model == null:
+		var two_p: Vector3 = get_two_hand_ball_world_pos()
+		var hand_p: Vector3 = get_left_hand_world_pos() if finish_hand < 0 else (get_right_hand_world_pos() if finish_hand > 0 else two_p)
+		return two_p.lerp(hand_p + Vector3(0.0, 0.05, 0.0), ease(clampf(gather_progress, 0.0, 1.0), 0.7))
+
+	var two_hand: Vector3 = get_two_hand_ball_world_pos()
+	var g_prog: float = clampf(gather_progress, 0.0, 1.0)
+	var single_pos: Vector3
+	if finish_hand < 0:
+		single_pos = _hand_world("Left") + global_transform.basis * Vector3(0.0, 0.06, -0.02)
+	elif finish_hand > 0:
+		single_pos = _hand_world("Right") + global_transform.basis * Vector3(0.0, 0.06, -0.02)
+	else:
+		var rk: String = _resolve_finish_slot_key(requested_slot)
+		var fprof: Dictionary = _finish_profiles.get(rk, {}) as Dictionary
+		var l_hand: Vector3 = _hand_world("Left")
+		var r_hand: Vector3 = _hand_world("Right")
+		if l_hand.distance_to(r_hand) < 0.34:
+			single_pos = two_hand + Vector3(0.0, 0.05, 0.0)
+		else:
+			var auth_hand_pos: Vector3 = l_hand if float(fprof.get("authored_hand", 1.0)) < 0.0 else r_hand
+			single_pos = auth_hand_pos + global_transform.basis * Vector3(0.0, 0.06, -0.02)
+	if g_prog < 0.42:
+		var w: float = g_prog / 0.42
+		var sw: float = w * w * (3.0 - 2.0 * w)
+		return two_hand.lerp(single_pos, sw)
+	return single_pos
+
+
 func _get_active_slot_meta() -> Dictionary:
 	if _active_slot_mirrored and _slot_meta_mirror.has(_active_slot_key):
 		return _slot_meta_mirror[_active_slot_key] as Dictionary
@@ -455,7 +553,8 @@ func _get_active_slot_meta() -> Dictionary:
 
 
 func _build_mirrored_slot(slot_key: String, src_anim: Animation, anim_root: Node) -> void:
-	if slot_key != "idle_ball" and slot_key != "move" and slot_key != "finish" and slot_key != "jumpshot":
+	var can_mirror: bool = (slot_key == "idle_ball" or slot_key == "move" or slot_key == "jumpshot" or FINISH_SLOT_KEYS.has(slot_key))
+	if not can_mirror:
 		return
 	if _custom_lib == null or _model_skel == null or src_anim == null:
 		return
@@ -488,6 +587,22 @@ func _store_jumpshot_profile(
 		_record_slot_fps(slot_key, override_fps)
 	_shot_profiles[slot_key] = prof
 	if slot_key == "jumpshot":
+		# Store fallback finish profile derived from the jumpshot clip so Auto finishes stay synced.
+		var anim_len: float = float(prof.get("length", 0.85))
+		var rel_t: float = float(prof.get("release_time", anim_len * 0.58))
+		var gath_t: float = float(prof.get("gather_time", rel_t * 0.45))
+		_finish_profiles["jumpshot"] = {
+			"valid": bool(prof.get("valid", false)),
+			"clip_name": clip_name,
+			"timing_source": str(prof.get("timing_source", "auto")),
+			"authored_hand": float(prof.get("shooting_hand", 1.0)),
+			"gather_time": gath_t,
+			"release_time": rel_t,
+			"land_time": clampf(maxf(rel_t + 0.14, anim_len * 0.84), rel_t + 0.05, anim_len),
+			"length": anim_len,
+			"source_fps": override_fps,
+			"has_ball_track": bool(prof.get("has_ball_track", false)),
+		}
 		print("Rig: jumpshot '%s' release=%.3fs (%s) hand=%s src_fps=%.1f scale=%.2fx ball_track=%s" % [
 			clip_name,
 			float(prof.get("release_time", 0.5)),
@@ -580,8 +695,8 @@ func _update_model(delta: float, anim: Dictionary) -> void:
 				_model_anim.seek(rel_t + 0.03, true)
 		_model.position.y = 0.0 if bool(_slot_has_hip_jump.get(shot_slot, false)) else jump_y
 	elif in_finish:
-		var has_custom_finish: bool = _slot_resolved.has("finish") and not str(_slot_resolved["finish"]).is_empty()
-		var finish_slot_key: String = "finish" if has_custom_finish else "jumpshot"
+		var req_finish_slot: String = str(anim.get("finish_slot", "layup_running"))
+		var finish_slot_key: String = _resolve_finish_slot_key(req_finish_slot)
 		var finish_hand: int = int(anim.get("finish_hand", 0))
 		var authored_finish_hand: float = float((_slot_meta.get(finish_slot_key, {}) as Dictionary).get("hand", 1.0))
 		var want_mirror_finish: bool = (finish_hand != 0) and (float(finish_hand) * authored_finish_hand < 0.0) and _slot_resolved_mirror.has(finish_slot_key)

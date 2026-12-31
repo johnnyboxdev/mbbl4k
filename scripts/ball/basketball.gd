@@ -159,7 +159,7 @@ func launch_shot(start_pos: Vector3, plan: ShotSolver.ShotPlan, hoop: Basketball
 	collision_layer = LAYER_BALL
 
 	# Guarantee clean pass-through on pure GREEN swishes, made bank drops & dunks.
-	if plan.outcome == ShotSolver.Outcome.SWISH or plan.is_dunk or (plan.is_bank_shot and plan.is_make):
+	if plan.outcome == ShotSolver.Outcome.SWISH or (plan.is_dunk and plan.is_make) or (plan.is_bank_shot and plan.is_make):
 		_swish_passthrough_active = true
 		collision_mask = LAYER_FLOOR | LAYER_BACKBOARD
 	else:

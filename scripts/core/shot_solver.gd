@@ -73,7 +73,8 @@ static func evaluate_jump_shot(
 	hold_time: float,
 	move_speed_at_gather: float,
 	gravity: float = 9.8,
-	shot_kind: ShotKind = ShotKind.REGULAR
+	shot_kind: ShotKind = ShotKind.REGULAR,
+	shot_rating: float = 82.0
 ) -> ShotPlan:
 	var plan := ShotPlan.new()
 	plan.shot_kind = shot_kind
@@ -98,10 +99,12 @@ static func evaluate_jump_shot(
 		ShotKind.STEPBACK:
 			difficulty_scale = 0.90
 
+	var attr_norm: float = clampf((shot_rating - 25.0) / 74.0, 0.0, 1.0)
+	var attr_window_scale: float = lerpf(0.68, 1.18, attr_norm)
 	var range_factor: float = clampf(1.0 - maxf(dist_2d - 5.0, 0.0) * 0.045, 0.68, 1.08)
 	var move_penalty: float = clampf(1.0 - move_speed_at_gather * 0.038, 0.76, 1.0)
-	var effective_green_ms: float = jumpshot.green_window_ms * range_factor * move_penalty * difficulty_scale
-	var effective_good_ms: float = jumpshot.good_window_ms * range_factor * move_penalty * difficulty_scale
+	var effective_green_ms: float = jumpshot.green_window_ms * range_factor * move_penalty * difficulty_scale * attr_window_scale
+	var effective_good_ms: float = jumpshot.good_window_ms * range_factor * move_penalty * difficulty_scale * attr_window_scale
 
 	var to_rim_flat: Vector3 = Vector3(rim.x - start_pos.x, 0.0, rim.z - start_pos.z)
 	var forward_dir: Vector3 = to_rim_flat.normalized() if to_rim_flat.length() > 0.05 else Vector3(0.0, 0.0, -1.0)
@@ -125,9 +128,10 @@ static func evaluate_jump_shot(
 		plan.target_pos = rim + Vector3(0.0, 0.02, 0.0)
 	elif abs_ms <= effective_good_ms:
 		var normalized_err: float = (abs_ms - effective_green_ms) / maxf(effective_good_ms - effective_green_ms, 1.0)
-		var make_chance: float = lerpf(0.86, 0.34, normalized_err)
+		var make_chance: float = lerpf(0.86, 0.34, normalized_err) + lerpf(-0.22, 0.14, attr_norm)
 		if dist_2d > 8.5:
 			make_chance *= 0.65
+		make_chance = clampf(make_chance, 0.08, 0.94)
 
 		if randf() <= make_chance:
 			plan.outcome = Outcome.RIM_MAKE
@@ -175,37 +179,90 @@ static func evaluate_jump_shot(
 static func build_layup_plan(
 	start_pos: Vector3,
 	court: CourtData,
-	timing_quality: float,
+	make_chance: float,
 	hand_label: String = "LAYUP",
-	gravity: float = 9.8
+	gravity: float = 9.8,
+	is_floater: bool = false
 ) -> ShotPlan:
 	var plan := ShotPlan.new()
 	plan.shot_kind = ShotKind.LAYUP
 	plan.is_layup = true
 	plan.is_three = false
-	plan.backspin_rad_sec = 10.0
+	plan.backspin_rad_sec = 12.0 if is_floater else 10.0
 
 	var rim: Vector3 = court.rim_position
-	var make_it: bool = timing_quality >= 0.35 or randf() < 0.88
+	var chance: float = clampf(make_chance, 0.05, 0.995)
+	var make_it: bool = randf() <= chance
 	if make_it:
 		plan.outcome = Outcome.SWISH
 		plan.is_make = true
-		plan.is_green = timing_quality >= 0.75
+		plan.is_green = chance >= 0.85
 		plan.grade_label = "%s!" % hand_label
 		plan.grade_color = Color(0.22, 0.94, 0.48) if plan.is_green else Color(0.98, 0.84, 0.24)
 		plan.target_pos = rim + Vector3(0.0, 0.03, 0.0)
 	else:
 		plan.outcome = Outcome.MISS_SHORT
 		plan.is_make = false
+		plan.is_green = false
 		plan.grade_label = "MISSED %s" % hand_label
 		plan.grade_color = Color(0.96, 0.36, 0.30)
-		var to_rim: Vector3 = Vector3(rim.x - start_pos.x, 0.0, rim.z - start_pos.z).normalized()
+		var to_rim_flat: Vector3 = Vector3(rim.x - start_pos.x, 0.0, rim.z - start_pos.z)
+		var to_rim: Vector3 = to_rim_flat.normalized() if to_rim_flat.length() > 0.05 else Vector3(0.0, 0.0, -1.0)
 		plan.target_pos = rim - to_rim * 0.23 + Vector3(0.0, 0.04, 0.0)
 
-	var apex_y: float = maxf(start_pos.y + 0.50, rim.y + 0.58)
+	var apex_y: float = maxf(start_pos.y + 0.95, rim.y + 1.15) if is_floater else maxf(start_pos.y + 0.35, rim.y + 0.45)
 	var solved: Dictionary = solve_ballistic_velocity(start_pos, plan.target_pos, apex_y, gravity)
 	plan.launch_velocity = solved["velocity"]
 	plan.flight_time = solved["flight_time"]
+	return plan
+
+
+static func build_dunk_plan(
+	start_pos: Vector3,
+	court: CourtData,
+	make_chance: float,
+	dunk_label: String = "DUNK!",
+	gravity: float = 9.8
+) -> ShotPlan:
+	var plan := ShotPlan.new()
+	plan.shot_kind = ShotKind.DUNK
+	plan.is_dunk = true
+	plan.is_three = false
+	plan.backspin_rad_sec = 4.0
+
+	var rim: Vector3 = court.rim_position
+	var chance: float = clampf(make_chance, 0.05, 0.998)
+	var make_it: bool = randf() <= chance
+	var to_rim_flat: Vector3 = Vector3(rim.x - start_pos.x, 0.0, rim.z - start_pos.z)
+	var flat_dist: float = to_rim_flat.length()
+	var to_rim: Vector3 = to_rim_flat.normalized() if flat_dist > 0.05 else Vector3(0.0, 0.0, -1.0)
+
+	if make_it:
+		plan.outcome = Outcome.SWISH
+		plan.is_make = true
+		plan.is_green = true
+		plan.grade_label = dunk_label
+		plan.grade_color = Color(1.0, 0.78, 0.18)
+		plan.target_pos = rim
+		if flat_dist <= 0.38 and start_pos.y >= rim.y - 0.05:
+			plan.launch_velocity = Vector3((rim.x - start_pos.x) * 8.0, -5.8, (rim.z - start_pos.z) * 8.0)
+			plan.flight_time = 0.18
+		else:
+			var apex_y: float = maxf(start_pos.y + 0.06, rim.y + 0.16)
+			var solved: Dictionary = solve_ballistic_velocity(start_pos, rim, apex_y, gravity)
+			plan.launch_velocity = solved["velocity"]
+			plan.flight_time = solved["flight_time"]
+	else:
+		plan.outcome = Outcome.MISS_LONG
+		plan.is_make = false
+		plan.is_green = false
+		plan.grade_label = "RIMMED OUT!"
+		plan.grade_color = Color(0.96, 0.36, 0.30)
+		plan.target_pos = rim + to_rim * 0.22 + Vector3(0.0, 0.04, 0.0)
+		var miss_apex: float = maxf(start_pos.y + 0.08, rim.y + 0.20)
+		var solved_miss: Dictionary = solve_ballistic_velocity(start_pos, plan.target_pos, miss_apex, gravity)
+		plan.launch_velocity = solved_miss["velocity"]
+		plan.flight_time = solved_miss["flight_time"]
 	return plan
 
 
