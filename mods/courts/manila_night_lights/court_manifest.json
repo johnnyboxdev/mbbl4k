@@ -5,6 +5,8 @@
   "version": "2.2",
   "description": "Open-perimeter Pinoy Barangay Bario Pogi SK Covered Court with auto-fading Broadcast Cam occluders, 10 Pinoy storefronts, and a 2-layer forced-perspective BGC / Makati CBD + Sierra Madre skyline cutout panorama.",
   "lighting_preset": "noon_sun",
+  "music_preset": "manila_night",
+  "music_track": "",
   "hoop_style": "portable_metal_truss",
   "street_backdrop": "manila_barangay",
   "skyline_texture": "textures/skyline_bgc_makati.png",

@@ -21,6 +21,9 @@ static func get_defaults() -> Dictionary:
 		"commentary_volume": 0.9,
 		"commentary_voice_id": "",
 		"commentary_show_text": true,
+		"music_enabled": true,
+		"music_volume": 0.35,
+		"music_track": "auto",
 	}
 
 
@@ -46,6 +49,9 @@ static func load_settings() -> Dictionary:
 	data["commentary_volume"] = clampf(float(cfg.get_value("audio", "commentary_volume", data["commentary_volume"])), 0.0, 1.0)
 	data["commentary_voice_id"] = str(cfg.get_value("audio", "commentary_voice_id", data["commentary_voice_id"]))
 	data["commentary_show_text"] = bool(cfg.get_value("audio", "commentary_show_text", data["commentary_show_text"]))
+	data["music_enabled"] = bool(cfg.get_value("audio", "music_enabled", data["music_enabled"]))
+	data["music_volume"] = clampf(float(cfg.get_value("audio", "music_volume", data["music_volume"])), 0.0, 1.0)
+	data["music_track"] = str(cfg.get_value("audio", "music_track", data["music_track"]))
 	return data
 
 
@@ -69,6 +75,9 @@ static func save_settings(data: Dictionary) -> void:
 	cfg.set_value("audio", "commentary_volume", clampf(float(data.get("commentary_volume", defaults["commentary_volume"])), 0.0, 1.0))
 	cfg.set_value("audio", "commentary_voice_id", str(data.get("commentary_voice_id", defaults["commentary_voice_id"])))
 	cfg.set_value("audio", "commentary_show_text", bool(data.get("commentary_show_text", defaults["commentary_show_text"])))
+	cfg.set_value("audio", "music_enabled", bool(data.get("music_enabled", defaults["music_enabled"])))
+	cfg.set_value("audio", "music_volume", clampf(float(data.get("music_volume", defaults["music_volume"])), 0.0, 1.0))
+	cfg.set_value("audio", "music_track", str(data.get("music_track", defaults["music_track"])))
 
 	var err: Error = cfg.save(SETTINGS_PATH)
 	if err != OK:

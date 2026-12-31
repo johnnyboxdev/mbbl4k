@@ -55,6 +55,8 @@ static func get_default_manifest() -> Dictionary:
 		"version": "1.0",
 		"description": "Classic golden-hour Pinoy Barangay covered half-court.",
 		"lighting_preset": "golden_hour",
+		"music_preset": "barangay_sunset",
+		"music_track": "",
 		"hoop_style": "standard",
 		"banner_text": "MBBL4K  •  BARANGAY COURT",
 		"show_roof": true,
@@ -158,6 +160,53 @@ static func load_mod_glb(entry: CourtModEntry, rel_path: String) -> Node3D:
 	if scene_root != null:
 		wrapper.add_child(scene_root)
 	return wrapper
+
+
+static func load_mod_audio(entry: CourtModEntry, rel_path: String) -> AudioStream:
+	if entry == null or entry.is_builtin or rel_path.strip_edges().is_empty():
+		return null
+
+	var clean_rel: String = rel_path.strip_edges().trim_prefix("/")
+	var bytes: PackedByteArray = _read_mod_file_bytes(entry, clean_rel)
+	if bytes.is_empty():
+		push_warning("CourtModLoader: Missing audio '%s' in mod '%s'" % [clean_rel, entry.id])
+		return null
+
+	var lower: String = clean_rel.to_lower()
+	var stream: AudioStream = null
+	if lower.ends_with(".mp3"):
+		stream = AudioStreamMP3.load_from_buffer(bytes)
+	elif lower.ends_with(".ogg"):
+		stream = AudioStreamOggVorbis.load_from_buffer(bytes)
+	elif lower.ends_with(".wav"):
+		stream = AudioStreamWAV.load_from_buffer(bytes)
+	else:
+		push_warning("CourtModLoader: Unsupported audio format '%s' in mod '%s'" % [clean_rel, entry.id])
+		return null
+
+	if stream == null:
+		push_warning("CourtModLoader: Failed to decode audio '%s' in mod '%s'" % [clean_rel, entry.id])
+		return null
+
+	if stream is AudioStreamMP3:
+		(stream as AudioStreamMP3).loop = true
+	elif stream is AudioStreamOggVorbis:
+		(stream as AudioStreamOggVorbis).loop = true
+	elif stream is AudioStreamWAV:
+		var wav := stream as AudioStreamWAV
+		var bps: int = 0
+		if wav.format == AudioStreamWAV.FORMAT_8_BITS:
+			bps = 1
+		elif wav.format == AudioStreamWAV.FORMAT_16_BITS:
+			bps = 2
+		if bps > 0:
+			var channels: int = 2 if wav.stereo else 1
+			var frame_count: int = wav.data.size() / maxi(bps * channels, 1)
+			if frame_count > 0:
+				wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+				wav.loop_begin = 0
+				wav.loop_end = frame_count
+	return stream
 
 
 static func get_primary_mods_folder_hint() -> String:

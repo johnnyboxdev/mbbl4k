@@ -11,6 +11,7 @@ extends Node3D
 
 var stats: ShootaroundStats = ShootaroundStats.new()
 var commentary: CommentaryAudio
+var court_music: CourtMusicPlayer
 var available_courts: Array[CourtModLoader.CourtModEntry] = []
 var available_models: Array[CharacterLibrary.ModelEntry] = []
 var available_external_anims: Array[CharacterLibrary.AnimEntry] = []
@@ -29,6 +30,10 @@ func _ready() -> void:
 	commentary = CommentaryAudio.new()
 	commentary.name = "CommentaryAudio"
 	add_child(commentary)
+
+	court_music = CourtMusicPlayer.new()
+	court_music.name = "CourtMusicPlayer"
+	add_child(court_music)
 
 	# Wire references
 	follow_camera.setup(player, court, ball)
@@ -65,6 +70,9 @@ func _ready() -> void:
 	current_settings = GameSettings.load_settings()
 	_rescan_character_assets()
 	_apply_all_settings(current_settings, false)
+	if court.active_mod != null:
+		court_music.set_court(court.active_mod)
+		_sync_settings_ui()
 
 	hud.update_stats(stats)
 
@@ -150,6 +158,13 @@ func _apply_all_settings(settings: Dictionary, save_to_disk: bool) -> void:
 		if not commentary.enabled:
 			commentary.stop_speaking()
 
+	if court_music != null:
+		court_music.apply_settings(
+			bool(current_settings.get("music_enabled", true)),
+			float(current_settings.get("music_volume", 0.35)),
+			str(current_settings.get("music_track", "auto"))
+		)
+
 	_update_form_badge()
 	_sync_settings_ui()
 	if save_to_disk:
@@ -164,6 +179,8 @@ func _sync_settings_ui() -> void:
 	var is_proc: bool = (rig == null) or (not rig.is_using_imported_model())
 	var tts_voices: Array[Dictionary] = commentary.get_tts_voices() if commentary != null else []
 	var comm_status: String = commentary.get_status_summary() if commentary != null else ""
+	var music_tracks: Array[Dictionary] = court_music.get_track_options() if court_music != null else []
+	var music_status: String = court_music.get_now_playing_summary() if court_music != null else ""
 	hud.populate_settings(
 		available_models,
 		native_anims,
@@ -173,7 +190,9 @@ func _sync_settings_ui() -> void:
 		summary,
 		is_proc,
 		tts_voices,
-		comm_status
+		comm_status,
+		music_tracks,
+		music_status
 	)
 
 
@@ -230,18 +249,25 @@ func _on_settings_rescan_requested() -> void:
 		commentary.rescan_clips()
 		commentary.refresh_tts_voices()
 		clip_count = commentary.get_loaded_line_count()
+	var music_count: int = 0
+	if court_music != null:
+		court_music.rescan_tracks()
+		music_count = court_music.get_custom_track_count()
 	_apply_all_settings(current_settings, false)
-	hud.show_move_feedback("RESCANNED: %d MODELS • %d ANIMS • %d/%d VOICE CLIPS" % [
+	hud.show_move_feedback("RESCANNED: %d MODELS • %d ANIMS • %d/%d VOICE • %d MUSIC" % [
 		available_models.size(),
 		available_external_anims.size(),
 		clip_count,
 		ShootaroundStats.LINE_IDS.size(),
+		music_count,
 	])
 
 
 func _on_settings_test_commentary_requested() -> void:
 	if commentary == null:
 		return
+	if court_music != null:
+		court_music.duck_for_commentary(1.6)
 	var res: Dictionary = commentary.play_test_callout()
 	hud.show_hype_callout(str(res.get("text", "")), bool(res.get("is_make", true)))
 
@@ -284,6 +310,9 @@ func _on_court_selected(entry: CourtModLoader.CourtModEntry) -> void:
 
 
 func _on_court_mod_applied(entry: CourtModLoader.CourtModEntry) -> void:
+	if court_music != null:
+		court_music.set_court(entry)
+		_sync_settings_ui()
 	hud.update_active_court_name(entry.name)
 	hud.show_move_feedback("LOADED: %s" % entry.name)
 
@@ -334,11 +363,15 @@ func _on_ball_shot_resolved(made: bool, plan: ShotSolver.ShotPlan) -> void:
 		if show_text:
 			hud.show_hype_callout(hype, true)
 		if commentary != null:
+			if court_music != null and commentary.enabled:
+				court_music.duck_for_commentary(1.6)
 			commentary.play_line(hype, true, plan.is_green, plan.is_dunk)
 	else:
 		var miss_msg: String = stats.record_miss(plan.outcome)
 		if show_text:
 			hud.show_hype_callout(miss_msg, false)
 		if commentary != null:
+			if court_music != null and commentary.enabled:
+				court_music.duck_for_commentary(1.6)
 			commentary.play_line(miss_msg, false, false, false)
 	hud.update_stats(stats)

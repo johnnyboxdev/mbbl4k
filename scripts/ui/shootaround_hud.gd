@@ -53,6 +53,11 @@ var _commentary_vol_slider: HSlider
 var _commentary_vol_label: Label
 var _commentary_voice_option: OptionButton
 var _commentary_status_label: Label
+var _music_enabled_check: CheckButton
+var _music_vol_slider: HSlider
+var _music_vol_label: Label
+var _music_track_option: OptionButton
+var _music_status_label: Label
 
 var _updating_settings_ui: bool = false
 var _last_settings_snapshot: Dictionary = {}
@@ -166,7 +171,9 @@ func populate_settings(
 	model_summary: String,
 	is_procedural: bool,
 	tts_voices: Array[Dictionary] = [],
-	commentary_status: String = ""
+	commentary_status: String = "",
+	music_tracks: Array[Dictionary] = [],
+	music_status: String = ""
 ) -> void:
 	if _settings_modal == null:
 		return
@@ -293,6 +300,33 @@ func populate_settings(
 	if _commentary_status_label != null:
 		_commentary_status_label.text = commentary_status
 
+	# 6. Court Music controls
+	if _music_enabled_check != null:
+		_music_enabled_check.button_pressed = bool(settings.get("music_enabled", true))
+	if _music_vol_slider != null:
+		var m_vol: float = clampf(float(settings.get("music_volume", 0.35)), 0.0, 1.0)
+		_music_vol_slider.value = m_vol
+		if _music_vol_label != null:
+			_music_vol_label.text = "%d%%" % int(roundf(m_vol * 100.0))
+	if _music_track_option != null:
+		_music_track_option.clear()
+		var want_track: String = str(settings.get("music_track", "auto"))
+		var selected_track_idx: int = 0
+		if music_tracks.is_empty():
+			_music_track_option.add_item("Auto (Court Default)", 0)
+			_music_track_option.set_item_metadata(0, "auto")
+		else:
+			for i: int in range(music_tracks.size()):
+				var tr: Dictionary = music_tracks[i]
+				var tid: String = str(tr.get("id", "auto"))
+				_music_track_option.add_item(str(tr.get("label", tid)), i)
+				_music_track_option.set_item_metadata(i, tid)
+				if tid == want_track:
+					selected_track_idx = i
+		_music_track_option.select(selected_track_idx)
+	if _music_status_label != null:
+		_music_status_label.text = music_status
+
 	_updating_settings_ui = false
 
 
@@ -410,6 +444,14 @@ func _emit_settings_from_ui() -> void:
 			_commentary_vol_label.text = "%d%%" % int(roundf(_commentary_vol_slider.value * 100.0))
 	if _commentary_voice_option != null and _commentary_voice_option.selected >= 0:
 		out["commentary_voice_id"] = str(_commentary_voice_option.get_item_metadata(_commentary_voice_option.selected))
+	if _music_enabled_check != null:
+		out["music_enabled"] = _music_enabled_check.button_pressed
+	if _music_vol_slider != null:
+		out["music_volume"] = _music_vol_slider.value
+		if _music_vol_label != null:
+			_music_vol_label.text = "%d%%" % int(roundf(_music_vol_slider.value * 100.0))
+	if _music_track_option != null and _music_track_option.selected >= 0:
+		out["music_track"] = str(_music_track_option.get_item_metadata(_music_track_option.selected))
 
 	_last_settings_snapshot = out.duplicate(true)
 	settings_changed.emit(out)
@@ -756,8 +798,8 @@ func _build_settings_drawer(parent: Control) -> void:
 
 	body.add_child(HSeparator.new())
 
-	# --- Section 4: Commentary Audio ---
-	body.add_child(_make_section_label("COMMENTARY AUDIO"))
+	# --- Section 4: Audio & Court Music ---
+	body.add_child(_make_section_label("AUDIO & COURT MUSIC"))
 
 	var comm_toggle_row := HBoxContainer.new()
 	comm_toggle_row.add_theme_constant_override("separation", 10)
@@ -830,6 +872,62 @@ func _build_settings_drawer(parent: Control) -> void:
 	_commentary_status_label.add_theme_color_override("font_color", Color(0.70, 0.82, 0.94))
 	body.add_child(_commentary_status_label)
 
+	# Court Music sub-block
+	_music_enabled_check = CheckButton.new()
+	_music_enabled_check.text = "Court Music"
+	_music_enabled_check.toggled.connect(func(_pressed: bool) -> void: _emit_settings_from_ui())
+	body.add_child(_music_enabled_check)
+
+	var music_vol_row := HBoxContainer.new()
+	music_vol_row.add_theme_constant_override("separation", 8)
+	var music_vol_title := Label.new()
+	music_vol_title.text = "Music Volume"
+	music_vol_title.custom_minimum_size = Vector2(118.0, 0.0)
+	music_vol_title.add_theme_font_size_override("font_size", 12)
+	music_vol_title.add_theme_color_override("font_color", Color(0.88, 0.91, 0.96))
+	music_vol_row.add_child(music_vol_title)
+
+	_music_vol_slider = HSlider.new()
+	_music_vol_slider.min_value = 0.0
+	_music_vol_slider.max_value = 1.0
+	_music_vol_slider.step = 0.05
+	_music_vol_slider.value = 0.35
+	_music_vol_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_music_vol_slider.value_changed.connect(func(_v: float) -> void: _emit_settings_from_ui())
+	music_vol_row.add_child(_music_vol_slider)
+
+	_music_vol_label = Label.new()
+	_music_vol_label.text = "35%"
+	_music_vol_label.custom_minimum_size = Vector2(46.0, 0.0)
+	_music_vol_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_music_vol_label.add_theme_font_size_override("font_size", 12)
+	_music_vol_label.add_theme_color_override("font_color", Color(0.98, 0.80, 0.24))
+	music_vol_row.add_child(_music_vol_label)
+	body.add_child(music_vol_row)
+
+	var music_track_row := HBoxContainer.new()
+	music_track_row.add_theme_constant_override("separation", 6)
+	var music_track_lbl := Label.new()
+	music_track_lbl.text = "Court Track"
+	music_track_lbl.custom_minimum_size = Vector2(74.0, 0.0)
+	music_track_lbl.add_theme_font_size_override("font_size", 12)
+	music_track_lbl.add_theme_color_override("font_color", Color(0.88, 0.91, 0.96))
+	music_track_row.add_child(music_track_lbl)
+
+	_music_track_option = OptionButton.new()
+	_music_track_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_music_track_option.clip_text = true
+	_music_track_option.item_selected.connect(func(_idx: int) -> void: _emit_settings_from_ui())
+	music_track_row.add_child(_music_track_option)
+	body.add_child(music_track_row)
+
+	_music_status_label = Label.new()
+	_music_status_label.text = "Now Playing: Barangay Sunset Lo-Fi (84 BPM)"
+	_music_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_music_status_label.add_theme_font_size_override("font_size", 11)
+	_music_status_label.add_theme_color_override("font_color", Color(0.70, 0.82, 0.94))
+	body.add_child(_music_status_label)
+
 	# Footer
 	outer.add_child(HSeparator.new())
 	var footer := HBoxContainer.new()
@@ -837,7 +935,7 @@ func _build_settings_drawer(parent: Control) -> void:
 	outer.add_child(footer)
 
 	var hint := Label.new()
-	hint.text = "Models: assets/characters/ • Anims: assets/animations/ • Voice clips (.wav/.ogg/.mp3): assets/audio/commentary/ or mods/commentary/"
+	hint.text = "Models: assets/characters/ • Anims: assets/animations/ • Voice: assets/audio/commentary/ • Music: assets/audio/music/ or mods/music/"
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hint.add_theme_font_size_override("font_size", 10)
