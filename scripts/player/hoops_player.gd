@@ -132,6 +132,10 @@ var _shot_clamp_at_release: bool = false
 var _shot_ball_start_pos: Vector3 = Vector3.ZERO
 var _shot_ball_blend_t: float = 1.0
 
+const BALL_HANDOFF_BLEND_SEC: float = 0.09
+var _handoff_ball_start_pos: Vector3 = Vector3.ZERO
+var _handoff_ball_blend_t: float = 1.0
+
 var _shot_hold_time: float = 0.0
 var _shot_gather_speed: float = 0.0
 var _active_shot_kind: ShotSolver.ShotKind = ShotSolver.ShotKind.REGULAR
@@ -226,7 +230,14 @@ func give_ball_immediately() -> void:
 	_shot_anim_speed_mult = 1.0
 	_shot_clamp_at_release = false
 	_shot_ball_blend_t = 1.0
+	_handoff_ball_blend_t = 1.0
 	shot_meter_changed.emit(false, 0.0, 0.65, 0.06, false)
+
+
+func _begin_ball_handoff_blend() -> void:
+	if ball_ref != null:
+		_handoff_ball_start_pos = ball_ref.global_position
+		_handoff_ball_blend_t = 0.0
 
 
 func get_meter_anchor_world_pos() -> Vector3:
@@ -706,6 +717,7 @@ func _tick_jab_step(delta: float, rs_vec: Vector2) -> void:
 		var move_dir: Vector3 = _get_camera_relative_move_dir()
 		if move_dir.length() > 0.30:
 			_is_triple_threat = false
+			_begin_ball_handoff_blend()
 			state = PlayerState.FREE_MOVE
 			return
 		var is_sprinting: bool = Input.is_action_pressed("sprint")
@@ -716,6 +728,7 @@ func _tick_jab_step(delta: float, rs_vec: Vector2) -> void:
 			return
 
 	if _move_timer >= JAB_STEP_DURATION:
+		_begin_ball_handoff_blend()
 		state = PlayerState.FREE_MOVE
 
 
@@ -769,6 +782,7 @@ func _tick_dribble_move(delta: float, rs_vec: Vector2) -> void:
 			_landing_squash = maxf(_landing_squash, 0.55)
 		_jump_offset_y = 0.0
 		_combo_decay_timer = 0.85
+		_begin_ball_handoff_blend()
 		state = PlayerState.FREE_MOVE
 
 
@@ -802,6 +816,7 @@ func _tick_pump_fake(delta: float, rs_vec: Vector2) -> void:
 			return
 
 	if _pump_fake_timer >= PUMP_FAKE_DURATION:
+		_begin_ball_handoff_blend()
 		state = PlayerState.FREE_MOVE
 
 
@@ -962,6 +977,7 @@ func _start_drive_finish(is_dunk: bool, rim: Vector3, finish_hand: int = 0) -> v
 	_drive_landed_triggered = false
 	_drive_finish_hand = finish_hand
 	_drive_start_pos = global_position
+	_begin_ball_handoff_blend()
 
 	# Pick authentic 2K14 finish style based on hand choice & approach speed!
 	var entry_speed: float = Vector2(velocity.x, velocity.z).length()
@@ -1099,12 +1115,17 @@ func _update_controlled_ball(delta: float) -> void:
 	if not has_ball or ball_ref == null:
 		return
 
+	_handoff_ball_blend_t = minf(_handoff_ball_blend_t + delta / BALL_HANDOFF_BLEND_SEC, 1.0)
+	var h_blend: float = _handoff_ball_blend_t * _handoff_ball_blend_t * (3.0 - 2.0 * _handoff_ball_blend_t)
+
 	if _rig != null and _rig.has_animated_ball_for_state(state):
 		var anim_ball_pos: Vector3 = _rig.get_animated_ball_world_pos()
 		var anim_ball_basis: Basis = _rig.get_animated_ball_world_basis()
 		if state == PlayerState.JUMP_SHOT_GATHER and _shot_ball_blend_t < 1.0:
 			var s_blend_anim: float = _shot_ball_blend_t * _shot_ball_blend_t * (3.0 - 2.0 * _shot_ball_blend_t)
 			ball_ref.set_controlled_pose(_shot_ball_start_pos.lerp(anim_ball_pos, s_blend_anim), anim_ball_basis)
+		elif _handoff_ball_blend_t < 1.0:
+			ball_ref.set_controlled_pose(_handoff_ball_start_pos.lerp(anim_ball_pos, h_blend), anim_ball_basis)
 		else:
 			ball_ref.set_controlled_pose(anim_ball_pos, anim_ball_basis)
 		return
@@ -1117,13 +1138,16 @@ func _update_controlled_ball(delta: float) -> void:
 		PlayerState.FREE_MOVE:
 			if _rig != null and _rig.is_clip_dribble_synced():
 				var sync: Dictionary = _rig.get_clip_synced_dribble_state()
-				var sync_hand: float = float(sync.get("hand", dribble_hand))
+				var sync_hand: float = dribble_hand
 				var h_norm: float = clampf(float(sync.get("height_norm", 0.0)), 0.0, 1.0)
 				var hand_w: Vector3 = _rig.get_right_hand_world_pos() if sync_hand > 0.0 else _rig.get_left_hand_world_pos()
 				var floor_spot := Vector3(hand_w.x, Basketball.BALL_RADIUS, hand_w.z)
 				var palm_spot: Vector3 = hand_w + Vector3(0.0, -Basketball.BALL_RADIUS * 0.72, 0.0)
 				palm_spot.y = maxf(palm_spot.y, Basketball.BALL_RADIUS + 0.14)
-				ball_ref.set_controlled_transform(floor_spot.lerp(palm_spot, pow(h_norm, 0.72)), Vector3(-delta * 6.0, 0.0, 0.0))
+				var target_pos: Vector3 = floor_spot.lerp(palm_spot, pow(h_norm, 0.72))
+				if _handoff_ball_blend_t < 1.0:
+					target_pos = _handoff_ball_start_pos.lerp(target_pos, h_blend)
+				ball_ref.set_controlled_transform(target_pos, Vector3(-delta * 6.0, 0.0, 0.0))
 			elif _is_triple_threat:
 				ball_ref.set_controlled_transform(_rig.get_two_hand_ball_world_pos())
 			else:

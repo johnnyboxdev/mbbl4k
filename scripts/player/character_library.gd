@@ -377,6 +377,12 @@ static func analyze_dribble_clip(anim: Animation, skel: Skeleton3D, clip_name: S
 		hand = 1.0
 		has_explicit_hand = true
 
+	if not has_explicit_hand:
+		var ball_hand: float = _detect_ball_track_hand(anim, skel)
+		if ball_hand != 0.0:
+			hand = ball_hand
+			has_explicit_hand = true
+
 	if is_dribble and skel != null and (bounce_times.is_empty() or peak_times.is_empty() or not has_explicit_hand):
 		var sample_count: int = 24
 		var bone_count: int = skel.get_bone_count()
@@ -1518,6 +1524,457 @@ static func _quat_from_to(from_v: Vector3, to_v: Vector3) -> Quaternion:
 		return Quaternion(axis.x, axis.y, axis.z, 0.0).normalized()
 	var c: Vector3 = u.cross(v)
 	return Quaternion(c.x, c.y, c.z, 1.0 + d).normalized()
+
+
+static func _mirror_quat_x(q: Quaternion) -> Quaternion:
+	# Exact M * R(q) * M reflection across the YZ plane where M = diag(-1, 1, 1).
+	return Quaternion(q.x, -q.y, -q.z, q.w).normalized()
+
+
+static func _mirror_bone_name_candidates(bone_name: String) -> Array[String]:
+	var cands: Array[String] = []
+	if bone_name.contains("Left"):
+		cands.append(bone_name.replace("Left", "Right"))
+	elif bone_name.contains("Right"):
+		cands.append(bone_name.replace("Right", "Left"))
+	elif bone_name.contains("left"):
+		cands.append(bone_name.replace("left", "right"))
+	elif bone_name.contains("right"):
+		cands.append(bone_name.replace("right", "left"))
+
+	var suffix_pairs: Array[Array] = [
+		[".L", ".R"],
+		[".R", ".L"],
+		[".l", ".r"],
+		[".r", ".l"],
+		["_L", "_R"],
+		["_R", "_L"],
+		["_l", "_r"],
+		["_r", "_l"],
+		["-L", "-R"],
+		["-R", "-L"],
+		["-l", "-r"],
+		["-r", "-l"],
+	]
+	for pair: Array in suffix_pairs:
+		var src_suf: String = str(pair[0])
+		var dst_suf: String = str(pair[1])
+		if bone_name.ends_with(src_suf):
+			var swapped: String = bone_name.substr(0, bone_name.length() - src_suf.length()) + dst_suf
+			if not cands.has(swapped):
+				cands.append(swapped)
+			break
+	return cands
+
+
+static func _find_mirror_bone_idx(skel: Skeleton3D, bone_idx: int) -> int:
+	if skel == null or bone_idx < 0 or bone_idx >= skel.get_bone_count():
+		return bone_idx
+	var bone_name: String = skel.get_bone_name(bone_idx)
+	for cand: String in _mirror_bone_name_candidates(bone_name):
+		var partner_idx: int = _find_bone_flexible(skel, cand)
+		if partner_idx >= 0:
+			return partner_idx
+	return bone_idx
+
+
+static func _detect_ball_track_hand(anim: Animation, skel: Skeleton3D) -> float:
+	if anim == null or not bool(anim.get_meta("mbbl4k_has_ball_track", false)):
+		return 0.0
+	var right_x_sign: float = -1.0
+	if skel != null:
+		var r_idx: int = _find_bone_flexible(skel, "RightHand")
+		if r_idx >= 0:
+			var r_rest_x: float = skel.get_bone_global_rest(r_idx).origin.x
+			if absf(r_rest_x) > 0.01:
+				right_x_sign = -1.0 if r_rest_x < 0.0 else 1.0
+
+	var ball_bone_idx: int = find_ball_bone(skel) if skel != null else -1
+	var motion_scale: float = maxf(skel.motion_scale, 0.001) if skel != null else 1.0
+	var pos_track: int = -1
+	var is_bone_track: bool = false
+	for i: int in range(anim.get_track_count()):
+		if anim.track_get_type(i) != Animation.TYPE_POSITION_3D:
+			continue
+		var raw_path: NodePath = anim.track_get_path(i)
+		var bone_part: String = _extract_bone_name(raw_path)
+		if bone_part.is_empty():
+			if _extract_node_leaf_name(raw_path) == BALL_ANCHOR_NAME:
+				pos_track = i
+				is_bone_track = false
+				break
+		elif ball_bone_idx >= 0 and _find_bone_flexible(skel, bone_part) == ball_bone_idx:
+			pos_track = i
+			is_bone_track = true
+
+	if pos_track < 0:
+		return 0.0
+	var key_count: int = anim.track_get_key_count(pos_track)
+	if key_count <= 0:
+		return 0.0
+
+	var sum_x: float = 0.0
+	var valid_count: int = 0
+	for k: int in range(key_count):
+		var v: Variant = anim.track_get_key_value(pos_track, k)
+		if v is Vector3:
+			var px: float = (v as Vector3).x * (motion_scale if is_bone_track else 1.0)
+			sum_x += px
+			valid_count += 1
+	if valid_count <= 0:
+		return 0.0
+	var avg_ball_x: float = sum_x / float(valid_count)
+	if avg_ball_x * right_x_sign > 0.05:
+		return 1.0
+	if avg_ball_x * right_x_sign < -0.05:
+		return -1.0
+	return 0.0
+
+
+static func detect_clip_authored_hand(
+	anim: Animation,
+	skel: Skeleton3D,
+	clip_name: String,
+	prefer_peak_height: bool = false
+) -> float:
+	# 1. Explicit clip-name tokens (ignoring unrelated substrings like "lower"/"leg").
+	var lower_name: String = clip_name.to_lower()
+	var mentions_left: bool = lower_name.contains("_left") or lower_name.contains("left") or lower_name.ends_with("_l") or lower_name.contains("_l_")
+	var mentions_right: bool = lower_name.contains("_right") or lower_name.contains("right") or lower_name.ends_with("_r") or lower_name.contains("_r_")
+	if mentions_left and not mentions_right:
+		return -1.0
+	if mentions_right and not mentions_left:
+		return 1.0
+
+	# 2. Ball_Bone / MBBL4K_BallAnchor average lateral offset.
+	if anim != null:
+		var ball_hand: float = _detect_ball_track_hand(anim, skel)
+		if ball_hand != 0.0:
+			return ball_hand
+
+	# 3. Peak hand height via 12-sample FK (useful for layups/dunks/jumpers without ball track).
+	if prefer_peak_height and anim != null and skel != null:
+		var r_hand_idx: int = _find_bone_flexible(skel, "RightHand")
+		var l_hand_idx: int = _find_bone_flexible(skel, "LeftHand")
+		if r_hand_idx >= 0 and l_hand_idx >= 0:
+			var bone_count: int = skel.get_bone_count()
+			var topo: Array[int] = _get_topological_bone_order(skel)
+			var rest_local_q: Array[Quaternion] = []
+			var rest_local_pos: Array[Vector3] = []
+			rest_local_q.resize(bone_count)
+			rest_local_pos.resize(bone_count)
+			for i: int in range(bone_count):
+				var lr: Transform3D = skel.get_bone_rest(i)
+				rest_local_q[i] = lr.basis.get_rotation_quaternion().normalized()
+				rest_local_pos[i] = lr.origin
+
+			var rot_tracks: Dictionary = {}
+			var pos_tracks: Dictionary = {}
+			for i: int in range(anim.get_track_count()):
+				var ttype: Animation.TrackType = anim.track_get_type(i)
+				if ttype != Animation.TYPE_ROTATION_3D and ttype != Animation.TYPE_POSITION_3D:
+					continue
+				var bname: String = _extract_bone_name(anim.track_get_path(i))
+				if bname.is_empty():
+					continue
+				var b_idx: int = _find_bone_flexible(skel, bname)
+				if b_idx < 0:
+					continue
+				if ttype == Animation.TYPE_ROTATION_3D and not rot_tracks.has(b_idx):
+					rot_tracks[b_idx] = i
+				elif ttype == Animation.TYPE_POSITION_3D and not pos_tracks.has(b_idx):
+					pos_tracks[b_idx] = i
+
+			var motion_scale: float = maxf(skel.motion_scale, 0.001)
+			var anim_len: float = maxf(anim.length, 0.05)
+			var max_r: float = -INF
+			var max_l: float = -INF
+			var sample_count: int = 12
+			for s: int in range(sample_count):
+				var st: float = (float(s) / float(sample_count - 1)) * anim_len
+				var g_rot: Array[Quaternion] = []
+				var g_pos: Array[Vector3] = []
+				g_rot.resize(bone_count)
+				g_pos.resize(bone_count)
+				for idx: int in topo:
+					var q_l: Quaternion = rest_local_q[idx]
+					if rot_tracks.has(idx):
+						q_l = anim.rotation_track_interpolate(int(rot_tracks[idx]), st).normalized()
+					var p_l: Vector3 = rest_local_pos[idx]
+					if pos_tracks.has(idx):
+						p_l = anim.position_track_interpolate(int(pos_tracks[idx]), st) * motion_scale
+					var parent_idx: int = skel.get_bone_parent(idx)
+					if parent_idx < 0:
+						g_rot[idx] = q_l
+						g_pos[idx] = p_l
+					else:
+						g_rot[idx] = (g_rot[parent_idx] * q_l).normalized()
+						g_pos[idx] = g_pos[parent_idx] + (Basis(g_rot[parent_idx]) * p_l)
+				max_r = maxf(max_r, g_pos[r_hand_idx].y)
+				max_l = maxf(max_l, g_pos[l_hand_idx].y)
+			if max_l > max_r + 0.06:
+				return -1.0
+	return 1.0
+
+
+static func create_mirrored_animation(
+	src_anim: Animation,
+	skel: Skeleton3D,
+	anim_root: Node
+) -> Animation:
+	if src_anim == null or skel == null or anim_root == null:
+		return null
+
+	var bone_count: int = skel.get_bone_count()
+	if bone_count <= 0:
+		return null
+
+	var skel_rel_path: String = String(anim_root.get_path_to(skel))
+	var topo: Array[int] = _get_topological_bone_order(skel)
+	var ball_bone_idx: int = find_ball_bone(skel)
+	var motion_scale: float = maxf(skel.motion_scale, 0.001)
+
+	var global_rest: Array[Transform3D] = []
+	var global_rest_q: Array[Quaternion] = []
+	var rest_local_q: Array[Quaternion] = []
+	var rest_local_pos: Array[Vector3] = []
+	global_rest.resize(bone_count)
+	global_rest_q.resize(bone_count)
+	rest_local_q.resize(bone_count)
+	rest_local_pos.resize(bone_count)
+	for i: int in range(bone_count):
+		var gr: Transform3D = skel.get_bone_global_rest(i)
+		var lr: Transform3D = skel.get_bone_rest(i)
+		global_rest[i] = gr
+		global_rest_q[i] = gr.basis.get_rotation_quaternion().normalized()
+		rest_local_q[i] = lr.basis.get_rotation_quaternion().normalized()
+		rest_local_pos[i] = lr.origin
+
+	var rest_dir: Array[Vector3] = _compute_bone_rest_dirs(skel, global_rest)
+	var partner: Array[int] = []
+	var align_rest: Array[Quaternion] = []
+	partner.resize(bone_count)
+	align_rest.resize(bone_count)
+	var align_threshold: float = deg_to_rad(2.0)
+
+	for d_idx: int in range(bone_count):
+		var s_idx: int = _find_mirror_bone_idx(skel, d_idx)
+		partner[d_idx] = s_idx
+		align_rest[d_idx] = Quaternion.IDENTITY
+		var d_name: String = skel.get_bone_name(d_idx)
+		if LIMB_ALIGN_BONES.has(d_name):
+			var ref_dir := Vector3(-rest_dir[s_idx].x, rest_dir[s_idx].y, rest_dir[s_idx].z)
+			if ref_dir.length_squared() > 0.000001 and rest_dir[d_idx].length_squared() > 0.000001:
+				var ref_n: Vector3 = ref_dir.normalized()
+				var dst_n: Vector3 = rest_dir[d_idx].normalized()
+				if ref_n.angle_to(dst_n) > align_threshold:
+					align_rest[d_idx] = _quat_from_to(dst_n, ref_n)
+
+	var src_rot_tracks: Dictionary = {}
+	var src_pos_tracks: Dictionary = {}
+	var anchor_pos_src: int = -1
+	var anchor_rot_src: int = -1
+	var times: Array[float] = []
+
+	for i: int in range(src_anim.get_track_count()):
+		var ttype: Animation.TrackType = src_anim.track_get_type(i)
+		if ttype != Animation.TYPE_ROTATION_3D and ttype != Animation.TYPE_POSITION_3D:
+			continue
+		var raw_path: NodePath = src_anim.track_get_path(i)
+		var bone_part: String = _extract_bone_name(raw_path)
+		if bone_part.is_empty():
+			if _extract_node_leaf_name(raw_path) == BALL_ANCHOR_NAME:
+				if ttype == Animation.TYPE_POSITION_3D and anchor_pos_src < 0:
+					anchor_pos_src = i
+				elif ttype == Animation.TYPE_ROTATION_3D and anchor_rot_src < 0:
+					anchor_rot_src = i
+				for k: int in range(src_anim.track_get_key_count(i)):
+					_append_unique_time(times, src_anim.track_get_key_time(i, k))
+			continue
+
+		var b_idx: int = _find_bone_flexible(skel, bone_part)
+		if b_idx < 0:
+			continue
+		if ttype == Animation.TYPE_ROTATION_3D and not src_rot_tracks.has(b_idx):
+			src_rot_tracks[b_idx] = i
+		elif ttype == Animation.TYPE_POSITION_3D and not src_pos_tracks.has(b_idx):
+			src_pos_tracks[b_idx] = i
+		else:
+			continue
+		for k: int in range(src_anim.track_get_key_count(i)):
+			_append_unique_time(times, src_anim.track_get_key_time(i, k))
+
+	if times.is_empty():
+		return null
+	times.sort()
+
+	var anim_len: float = src_anim.length if src_anim.length > 0.0 else times[times.size() - 1]
+	if times.size() > 600 and anim_len > 0.0:
+		var uniform_times: Array[float] = []
+		var step: float = 1.0 / DEFAULT_BAKE_FPS
+		var t_cur: float = 0.0
+		while t_cur < anim_len - 0.0005:
+			uniform_times.append(t_cur)
+			t_cur += step
+		uniform_times.append(anim_len)
+		times = uniform_times
+
+	var out_anim := Animation.new()
+	out_anim.length = anim_len
+	out_anim.loop_mode = src_anim.loop_mode
+	out_anim.resource_name = (src_anim.resource_name + "_mirror") if not src_anim.resource_name.is_empty() else "mirrored"
+	for meta_key: String in ["mbbl4k_has_ball_track", "mbbl4k_ball_source", "mbbl4k_markers", "mbbl4k_source_fps"]:
+		if src_anim.has_meta(meta_key):
+			out_anim.set_meta(meta_key, src_anim.get_meta(meta_key))
+
+	var rot_track_for_dst: Dictionary = {}
+	var pos_track_for_dst: Dictionary = {}
+	for d_idx: int in topo:
+		if d_idx == ball_bone_idx:
+			continue
+		var d_name: String = skel.get_bone_name(d_idx)
+		var rt: int = out_anim.add_track(Animation.TYPE_ROTATION_3D)
+		out_anim.track_set_path(rt, NodePath("%s:%s" % [skel_rel_path, d_name]))
+		out_anim.track_set_interpolation_type(rt, Animation.INTERPOLATION_LINEAR)
+		rot_track_for_dst[d_idx] = rt
+		if src_pos_tracks.has(partner[d_idx]):
+			var pt: int = out_anim.add_track(Animation.TYPE_POSITION_3D)
+			out_anim.track_set_path(pt, NodePath("%s:%s" % [skel_rel_path, d_name]))
+			out_anim.track_set_interpolation_type(pt, Animation.INTERPOLATION_LINEAR)
+			pos_track_for_dst[d_idx] = pt
+
+	var ball_pos_dst: int = -1
+	var ball_rot_dst: int = -1
+	if ball_bone_idx >= 0:
+		var ball_name: String = skel.get_bone_name(ball_bone_idx)
+		if src_pos_tracks.has(ball_bone_idx):
+			ball_pos_dst = out_anim.add_track(Animation.TYPE_POSITION_3D)
+			out_anim.track_set_path(ball_pos_dst, NodePath("%s:%s" % [skel_rel_path, ball_name]))
+			out_anim.track_set_interpolation_type(ball_pos_dst, Animation.INTERPOLATION_LINEAR)
+		if src_rot_tracks.has(ball_bone_idx):
+			ball_rot_dst = out_anim.add_track(Animation.TYPE_ROTATION_3D)
+			out_anim.track_set_path(ball_rot_dst, NodePath("%s:%s" % [skel_rel_path, ball_name]))
+			out_anim.track_set_interpolation_type(ball_rot_dst, Animation.INTERPOLATION_LINEAR)
+
+	var anchor_pos_dst: int = -1
+	var anchor_rot_dst: int = -1
+	if anchor_pos_src >= 0 or anchor_rot_src >= 0:
+		var anchor_path: String = BALL_ANCHOR_NAME if (skel_rel_path.is_empty() or skel_rel_path == ".") else ("%s/%s" % [skel_rel_path, BALL_ANCHOR_NAME])
+		if anchor_pos_src >= 0:
+			anchor_pos_dst = out_anim.add_track(Animation.TYPE_POSITION_3D)
+			out_anim.track_set_path(anchor_pos_dst, NodePath(anchor_path))
+			out_anim.track_set_interpolation_type(anchor_pos_dst, Animation.INTERPOLATION_LINEAR)
+		if anchor_rot_src >= 0:
+			anchor_rot_dst = out_anim.add_track(Animation.TYPE_ROTATION_3D)
+			out_anim.track_set_path(anchor_rot_dst, NodePath(anchor_path))
+			out_anim.track_set_interpolation_type(anchor_rot_dst, Animation.INTERPOLATION_LINEAR)
+
+	var prev_local_q: Array[Quaternion] = []
+	var has_prev_q: Array[bool] = []
+	prev_local_q.resize(bone_count)
+	has_prev_q.resize(bone_count)
+	for i: int in range(bone_count):
+		prev_local_q[i] = Quaternion.IDENTITY
+		has_prev_q[i] = false
+	var prev_ball_q := Quaternion.IDENTITY
+	var has_prev_ball_q: bool = false
+	var prev_anchor_q := Quaternion.IDENTITY
+	var has_prev_anchor_q: bool = false
+
+	for t: float in times:
+		# 1. Source FK pose and global rest delta
+		var g_rot: Array[Quaternion] = []
+		var g_pos: Array[Vector3] = []
+		var delta: Array[Quaternion] = []
+		g_rot.resize(bone_count)
+		g_pos.resize(bone_count)
+		delta.resize(bone_count)
+		for s_idx: int in topo:
+			var q_local: Quaternion = rest_local_q[s_idx]
+			if src_rot_tracks.has(s_idx):
+				q_local = src_anim.rotation_track_interpolate(int(src_rot_tracks[s_idx]), t).normalized()
+			var p_local: Vector3 = rest_local_pos[s_idx]
+			if src_pos_tracks.has(s_idx):
+				p_local = src_anim.position_track_interpolate(int(src_pos_tracks[s_idx]), t) * motion_scale
+			var sp: int = skel.get_bone_parent(s_idx)
+			if sp < 0:
+				g_rot[s_idx] = q_local
+				g_pos[s_idx] = p_local
+			else:
+				g_rot[s_idx] = (g_rot[sp] * q_local).normalized()
+				g_pos[s_idx] = g_pos[sp] + (Basis(g_rot[sp]) * p_local)
+			delta[s_idx] = (g_rot[s_idx] * global_rest_q[s_idx].inverse()).normalized()
+
+		# 2. Mirrored skeleton pose in topological order
+		var m_g_rot: Array[Quaternion] = []
+		var m_g_pos: Array[Vector3] = []
+		m_g_rot.resize(bone_count)
+		m_g_pos.resize(bone_count)
+		for d_idx: int in topo:
+			if d_idx == ball_bone_idx:
+				continue
+			var s_idx: int = partner[d_idx]
+			var dp: int = skel.get_bone_parent(d_idx)
+			var d_mir: Quaternion = _mirror_quat_x(delta[s_idx])
+			m_g_rot[d_idx] = (d_mir * align_rest[d_idx] * global_rest_q[d_idx]).normalized()
+
+			var out_q: Quaternion = m_g_rot[d_idx]
+			if dp >= 0:
+				out_q = (m_g_rot[dp].inverse() * m_g_rot[d_idx]).normalized()
+			if has_prev_q[d_idx] and prev_local_q[d_idx].dot(out_q) < 0.0:
+				out_q = -out_q
+			prev_local_q[d_idx] = out_q
+			has_prev_q[d_idx] = true
+			out_anim.rotation_track_insert_key(int(rot_track_for_dst[d_idx]), t, out_q)
+
+			if pos_track_for_dst.has(d_idx):
+				var mir_local_m := Vector3.ZERO
+				if dp < 0:
+					var delta_m: Vector3 = g_pos[s_idx] - global_rest[s_idx].origin
+					mir_local_m = rest_local_pos[d_idx] + Vector3(-delta_m.x, delta_m.y, delta_m.z)
+					m_g_pos[d_idx] = mir_local_m
+				else:
+					var mir_g_pos := Vector3(-g_pos[s_idx].x, g_pos[s_idx].y, g_pos[s_idx].z)
+					mir_local_m = Basis(m_g_rot[dp]).inverse() * (mir_g_pos - m_g_pos[dp])
+					m_g_pos[d_idx] = mir_g_pos
+				out_anim.position_track_insert_key(int(pos_track_for_dst[d_idx]), t, mir_local_m / motion_scale)
+			elif dp < 0:
+				m_g_pos[d_idx] = rest_local_pos[d_idx]
+			else:
+				m_g_pos[d_idx] = m_g_pos[dp] + (Basis(m_g_rot[dp]) * rest_local_pos[d_idx])
+
+		# 3. Mirror native Ball_Bone
+		if ball_bone_idx >= 0 and (ball_pos_dst >= 0 or ball_rot_dst >= 0):
+			var mir_ball_pos := Vector3(-g_pos[ball_bone_idx].x, g_pos[ball_bone_idx].y, g_pos[ball_bone_idx].z)
+			var mir_ball_rot: Quaternion = _mirror_quat_x(g_rot[ball_bone_idx])
+			var ball_parent: int = skel.get_bone_parent(ball_bone_idx)
+			var local_ball_p: Vector3 = mir_ball_pos
+			var local_ball_q: Quaternion = mir_ball_rot
+			if ball_parent >= 0 and ball_parent != ball_bone_idx:
+				local_ball_p = Basis(m_g_rot[ball_parent]).inverse() * (mir_ball_pos - m_g_pos[ball_parent])
+				local_ball_q = (m_g_rot[ball_parent].inverse() * mir_ball_rot).normalized()
+			if ball_pos_dst >= 0:
+				out_anim.position_track_insert_key(ball_pos_dst, t, local_ball_p / motion_scale)
+			if ball_rot_dst >= 0:
+				if has_prev_ball_q and prev_ball_q.dot(local_ball_q) < 0.0:
+					local_ball_q = -local_ball_q
+				prev_ball_q = local_ball_q
+				has_prev_ball_q = true
+				out_anim.rotation_track_insert_key(ball_rot_dst, t, local_ball_q)
+
+		# 4. Mirror retargeted MBBL4K_BallAnchor
+		if anchor_pos_dst >= 0:
+			var ap: Vector3 = src_anim.position_track_interpolate(anchor_pos_src, t)
+			out_anim.position_track_insert_key(anchor_pos_dst, t, Vector3(-ap.x, ap.y, ap.z))
+		if anchor_rot_dst >= 0:
+			var aq: Quaternion = _mirror_quat_x(src_anim.rotation_track_interpolate(anchor_rot_src, t).normalized())
+			if has_prev_anchor_q and prev_anchor_q.dot(aq) < 0.0:
+				aq = -aq
+			prev_anchor_q = aq
+			has_prev_anchor_q = true
+			out_anim.rotation_track_insert_key(anchor_rot_dst, t, aq)
+
+	return out_anim
 
 
 static func _peek_glb_info(path: String) -> Dictionary:

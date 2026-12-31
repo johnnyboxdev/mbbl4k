@@ -56,6 +56,7 @@ var _model_anim: AnimationPlayer
 var _custom_lib: AnimationLibrary
 var _native_anim_names: Array[String] = []
 var _slot_resolved: Dictionary = {}
+var _slot_resolved_mirror: Dictionary = {}
 var _slot_has_hip_jump: Dictionary = {}
 var _shot_anim_speed: float = 1.0
 var _dribble_anim_speed: float = 1.0
@@ -70,10 +71,12 @@ var _model_clip_fps: Dictionary = {}
 var _ball_anchor: Node3D
 var _native_ball_bone_idx: int = -1
 var _slot_meta: Dictionary = {}
+var _slot_meta_mirror: Dictionary = {}
 var _slot_source_fps: Dictionary = {}
 var _slot_fps_scale: Dictionary = {}
 var _shot_profiles: Dictionary = {}
 var _active_slot_key: String = ""
+var _active_slot_mirrored: bool = false
 var _active_shot_slot_key: String = "jumpshot"
 var _prev_anim_name: String = ""
 var _prev_anim_pos: float = -1.0
@@ -109,12 +112,15 @@ func set_character_model(entry: CharacterLibrary.ModelEntry) -> bool:
 	_model_clip_fps.clear()
 	_native_anim_names.clear()
 	_slot_resolved.clear()
+	_slot_resolved_mirror.clear()
 	_slot_has_hip_jump.clear()
 	_slot_meta.clear()
+	_slot_meta_mirror.clear()
 	_slot_source_fps.clear()
 	_slot_fps_scale.clear()
 	_shot_profiles.clear()
 	_active_slot_key = ""
+	_active_slot_mirrored = false
 	_active_shot_slot_key = "jumpshot"
 	_prev_anim_name = ""
 	_prev_anim_pos = -1.0
@@ -214,12 +220,15 @@ func apply_animation_config(config: Dictionary) -> void:
 		return
 
 	_slot_resolved.clear()
+	_slot_resolved_mirror.clear()
 	_slot_has_hip_jump.clear()
 	_slot_meta.clear()
+	_slot_meta_mirror.clear()
 	_slot_source_fps.clear()
 	_slot_fps_scale.clear()
 	_shot_profiles.clear()
 	_active_slot_key = ""
+	_active_slot_mirrored = false
 	_active_shot_slot_key = "jumpshot"
 	_prev_anim_name = ""
 	_prev_anim_pos = -1.0
@@ -322,6 +331,7 @@ func preview_slot(slot_key: String) -> void:
 	var speed: float = base_fps_scale * user_mult
 	_model.position.y = 0.0
 	_active_slot_key = effective_slot
+	_active_slot_mirrored = false
 	_prev_anim_name = ""
 	_prev_anim_pos = -1.0
 	_model_anim.speed_scale = speed
@@ -381,6 +391,9 @@ func _resolve_slot(slot_key: String, anim_id: String, is_looping: bool, anim_roo
 				_slot_resolved[slot_key] = native_name
 				_slot_has_hip_jump[slot_key] = CharacterLibrary.animation_has_vertical_hip_motion(anim_obj, _model_skel)
 				_slot_meta[slot_key] = CharacterLibrary.analyze_dribble_clip(anim_obj, _model_skel, native_name)
+				if slot_key == "finish":
+					(_slot_meta[slot_key] as Dictionary)["hand"] = CharacterLibrary.detect_clip_authored_hand(anim_obj, _model_skel, native_name, true)
+				_build_mirrored_slot(slot_key, anim_obj, anim_root)
 				if slot_key == "jumpshot" or slot_key.begins_with("jumpshot_"):
 					_store_jumpshot_profile(slot_key, anim_id, anim_obj, native_name, _active_model_path, anim_root, src_fps)
 				return true
@@ -399,6 +412,9 @@ func _resolve_slot(slot_key: String, anim_id: String, is_looping: bool, anim_roo
 				_slot_resolved[slot_key] = lib_name
 				_slot_has_hip_jump[slot_key] = CharacterLibrary.animation_has_vertical_hip_motion(retargeted, _model_skel)
 				_slot_meta[slot_key] = CharacterLibrary.analyze_dribble_clip(retargeted, _model_skel, base_clip)
+				if slot_key == "finish":
+					(_slot_meta[slot_key] as Dictionary)["hand"] = CharacterLibrary.detect_clip_authored_hand(retargeted, _model_skel, base_clip, true)
+				_build_mirrored_slot(slot_key, retargeted, anim_root)
 				if slot_key == "jumpshot" or slot_key.begins_with("jumpshot_"):
 					_store_jumpshot_profile(slot_key, anim_id, retargeted, base_clip, file_path, anim_root, src_fps_ext)
 				return true
@@ -421,12 +437,40 @@ func _resolve_slot(slot_key: String, anim_id: String, is_looping: bool, anim_roo
 				_slot_resolved[slot_key] = lib_name_glb
 				_slot_has_hip_jump[slot_key] = CharacterLibrary.animation_has_vertical_hip_motion(retargeted_glb, _model_skel)
 				_slot_meta[slot_key] = CharacterLibrary.analyze_dribble_clip(retargeted_glb, _model_skel, clip_name)
+				if slot_key == "finish":
+					(_slot_meta[slot_key] as Dictionary)["hand"] = CharacterLibrary.detect_clip_authored_hand(retargeted_glb, _model_skel, clip_name, true)
+				_build_mirrored_slot(slot_key, retargeted_glb, anim_root)
 				if slot_key == "jumpshot" or slot_key.begins_with("jumpshot_"):
 					_store_jumpshot_profile(slot_key, anim_id, retargeted_glb, clip_name, glb_path, anim_root, src_fps_glb)
 				return true
 		return false
 
 	return false
+
+
+func _get_active_slot_meta() -> Dictionary:
+	if _active_slot_mirrored and _slot_meta_mirror.has(_active_slot_key):
+		return _slot_meta_mirror[_active_slot_key] as Dictionary
+	return _slot_meta.get(_active_slot_key, {}) as Dictionary
+
+
+func _build_mirrored_slot(slot_key: String, src_anim: Animation, anim_root: Node) -> void:
+	if slot_key != "idle_ball" and slot_key != "move" and slot_key != "finish" and slot_key != "jumpshot":
+		return
+	if _custom_lib == null or _model_skel == null or src_anim == null:
+		return
+	var mirrored: Animation = CharacterLibrary.create_mirrored_animation(src_anim, _model_skel, anim_root)
+	if mirrored == null:
+		return
+	var mirror_key: String = "%s_mirror" % slot_key
+	var err: Error = _custom_lib.add_animation(StringName(mirror_key), mirrored)
+	if err != OK:
+		return
+	_slot_resolved_mirror[slot_key] = "%s/%s" % [String(CUSTOM_ANIM_LIB_NAME), mirror_key]
+	var base_meta: Dictionary = _slot_meta.get(slot_key, {}) as Dictionary
+	var mirror_meta: Dictionary = base_meta.duplicate(true)
+	mirror_meta["hand"] = -float(base_meta.get("hand", 1.0))
+	_slot_meta_mirror[slot_key] = mirror_meta
 
 
 func _store_jumpshot_profile(
@@ -516,6 +560,7 @@ func _update_model(delta: float, anim: Dictionary) -> void:
 		var shot_slot: String = _pick_shot_slot_key(shot_kind)
 		var shot_anim: String = str(_slot_resolved.get(shot_slot, ""))
 		_active_slot_key = shot_slot
+		_active_slot_mirrored = false
 		_active_shot_slot_key = shot_slot
 		if _model_prev_state != HoopsPlayer.PlayerState.JUMP_SHOT_GATHER \
 				and _model_prev_state != HoopsPlayer.PlayerState.JUMP_SHOT_FOLLOWTHROUGH:
@@ -537,10 +582,14 @@ func _update_model(delta: float, anim: Dictionary) -> void:
 	elif in_finish:
 		var has_custom_finish: bool = _slot_resolved.has("finish") and not str(_slot_resolved["finish"]).is_empty()
 		var finish_slot_key: String = "finish" if has_custom_finish else "jumpshot"
-		var finish_anim: String = str(_slot_resolved.get(finish_slot_key, ""))
+		var finish_hand: int = int(anim.get("finish_hand", 0))
+		var authored_finish_hand: float = float((_slot_meta.get(finish_slot_key, {}) as Dictionary).get("hand", 1.0))
+		var want_mirror_finish: bool = (finish_hand != 0) and (float(finish_hand) * authored_finish_hand < 0.0) and _slot_resolved_mirror.has(finish_slot_key)
+		var finish_anim: String = str(_slot_resolved_mirror[finish_slot_key]) if want_mirror_finish else str(_slot_resolved.get(finish_slot_key, ""))
 		var finish_fps_scale: float = float(_slot_fps_scale.get(finish_slot_key, 1.0))
 		_model_anim.speed_scale = finish_fps_scale
 		_active_slot_key = finish_slot_key
+		_active_slot_mirrored = want_mirror_finish
 		if _model_prev_state != HoopsPlayer.PlayerState.LAYUP_DRIVE \
 				and _model_prev_state != HoopsPlayer.PlayerState.DUNK_DRIVE:
 			if not finish_anim.is_empty():
@@ -555,10 +604,10 @@ func _update_model(delta: float, anim: Dictionary) -> void:
 		var horiz_speed: float = float(anim.get("horiz_speed", 0.0))
 		var move_anim: String = str(_slot_resolved.get("move", ""))
 		var active_key: String = ""
+		var base_anim: String = ""
 		if horiz_speed > 0.35 and not move_anim.is_empty():
 			active_key = "move"
-			_active_slot_key = active_key
-			_play_model(move_anim, 0.12, 1.0)
+			base_anim = move_anim
 		else:
 			var want_key: String = "idle_ball" if _last_anim_has_ball else "idle_offball"
 			var want_anim: String = str(_slot_resolved.get(want_key, ""))
@@ -566,8 +615,14 @@ func _update_model(delta: float, anim: Dictionary) -> void:
 				want_key = "idle_ball"
 				want_anim = str(_slot_resolved.get("idle_ball", ""))
 			active_key = want_key
-			_active_slot_key = active_key
-			_play_model(want_anim, 0.12, 1.0)
+			base_anim = want_anim
+		var dribble_hand: float = float(anim.get("dribble_hand", 1.0))
+		var authored_hand: float = float((_slot_meta.get(active_key, {}) as Dictionary).get("hand", 1.0))
+		var want_mirror_dribble: bool = _last_anim_has_ball and active_key != "idle_offball" and (dribble_hand * authored_hand < 0.0) and _slot_resolved_mirror.has(active_key)
+		var play_anim: String = str(_slot_resolved_mirror[active_key]) if want_mirror_dribble else base_anim
+		_active_slot_key = active_key
+		_active_slot_mirrored = want_mirror_dribble
+		_play_model(play_anim, 0.12, 1.0)
 		var base_fps_scale: float = float(_slot_fps_scale.get(active_key, 1.0))
 		var is_dribble_or_move: bool = active_key == "move" \
 			or bool((_slot_meta.get(active_key, {}) as Dictionary).get("is_dribble", false)) \
@@ -674,7 +729,7 @@ func _tick_active_anim_sync(delta: float) -> void:
 	var anim_obj: Animation = _model_anim.get_animation(cur_anim_name)
 	var anim_len: float = maxf(anim_obj.length if anim_obj != null else 0.05, 0.05)
 	var cur_pos: float = _model_anim.current_animation_position
-	var meta: Dictionary = _slot_meta.get(_active_slot_key, {}) as Dictionary
+	var meta: Dictionary = _get_active_slot_meta()
 	var has_ball_track: bool = bool(meta.get("has_ball_track", false))
 
 	if _prev_anim_name != cur_anim_name or _prev_anim_pos < 0.0:
@@ -732,7 +787,7 @@ func _did_cross_time(prev_t: float, cur_t: float, target_t: float, anim_len: flo
 func has_animated_ball_for_state(state: int) -> bool:
 	if _model == null:
 		return false
-	var meta: Dictionary = _slot_meta.get(_active_slot_key, {}) as Dictionary
+	var meta: Dictionary = _get_active_slot_meta()
 	if not bool(meta.get("has_ball_track", false)):
 		return false
 	if _preview_timer > 0.0:
@@ -744,7 +799,7 @@ func has_animated_ball_for_state(state: int) -> bool:
 
 
 func get_animated_ball_world_pos() -> Vector3:
-	var meta: Dictionary = _slot_meta.get(_active_slot_key, {}) as Dictionary
+	var meta: Dictionary = _get_active_slot_meta()
 	var ball_source: String = str(meta.get("ball_source", ""))
 	var pos: Vector3 = global_position + Vector3(0.0, 1.0, -0.3)
 	if ball_source == "native_bone" and _model_skel != null and _native_ball_bone_idx >= 0:
@@ -756,7 +811,7 @@ func get_animated_ball_world_pos() -> Vector3:
 
 
 func get_animated_ball_world_basis() -> Basis:
-	var meta: Dictionary = _slot_meta.get(_active_slot_key, {}) as Dictionary
+	var meta: Dictionary = _get_active_slot_meta()
 	var ball_source: String = str(meta.get("ball_source", ""))
 	var b: Basis = Basis.IDENTITY
 	if ball_source == "native_bone" and _model_skel != null and _native_ball_bone_idx >= 0:
@@ -771,12 +826,12 @@ func get_animated_ball_world_basis() -> Basis:
 func is_clip_dribble_synced() -> bool:
 	if _model == null or _model_anim == null or not _model_anim.is_playing():
 		return false
-	var meta: Dictionary = _slot_meta.get(_active_slot_key, {}) as Dictionary
+	var meta: Dictionary = _get_active_slot_meta()
 	return bool(meta.get("is_dribble", false)) and not bool(meta.get("has_ball_track", false))
 
 
 func get_clip_synced_dribble_state() -> Dictionary:
-	var meta: Dictionary = _slot_meta.get(_active_slot_key, {}) as Dictionary
+	var meta: Dictionary = _get_active_slot_meta()
 	var hand: float = float(meta.get("hand", 1.0))
 	if _model_anim == null or not _model_anim.is_playing():
 		return {"height_norm": 1.0, "hand": hand}
