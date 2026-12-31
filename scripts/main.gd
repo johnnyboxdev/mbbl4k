@@ -10,6 +10,7 @@ extends Node3D
 @onready var hud: ShootaroundHUD = $ShootaroundHUD
 
 var stats: ShootaroundStats = ShootaroundStats.new()
+var commentary: CommentaryAudio
 var available_courts: Array[CourtModLoader.CourtModEntry] = []
 var available_models: Array[CharacterLibrary.ModelEntry] = []
 var available_external_anims: Array[CharacterLibrary.AnimEntry] = []
@@ -24,6 +25,10 @@ func _ready() -> void:
 	_sfx_swish = SfxSynth.make_swish()
 	_sfx_player = AudioStreamPlayer.new()
 	add_child(_sfx_player)
+
+	commentary = CommentaryAudio.new()
+	commentary.name = "CommentaryAudio"
+	add_child(commentary)
 
 	# Wire references
 	follow_camera.setup(player, court, ball)
@@ -53,6 +58,7 @@ func _ready() -> void:
 	hud.settings_preview_requested.connect(_on_settings_preview_requested)
 	hud.settings_rescan_requested.connect(_on_settings_rescan_requested)
 	hud.settings_reset_requested.connect(_on_settings_reset_requested)
+	hud.settings_test_commentary_requested.connect(_on_settings_test_commentary_requested)
 	hud.menu_visibility_changed.connect(_on_menu_visibility_changed)
 	hud.open_courts_requested.connect(_on_open_courts_requested)
 
@@ -137,6 +143,13 @@ func _apply_all_settings(settings: Dictionary, save_to_disk: bool) -> void:
 			DisplayServer.WINDOW_MODE_FULLSCREEN if want_fs else DisplayServer.WINDOW_MODE_WINDOWED
 		)
 
+	if commentary != null:
+		commentary.enabled = bool(current_settings.get("commentary_enabled", true))
+		commentary.volume = clampf(float(current_settings.get("commentary_volume", 0.9)), 0.0, 1.0)
+		commentary.preferred_voice_id = str(current_settings.get("commentary_voice_id", ""))
+		if not commentary.enabled:
+			commentary.stop_speaking()
+
 	_update_form_badge()
 	_sync_settings_ui()
 	if save_to_disk:
@@ -149,6 +162,8 @@ func _sync_settings_ui() -> void:
 	var native_anims: Array[String] = rig.get_native_animation_names() if rig != null else []
 	var summary: String = rig.get_model_summary() if rig != null else "Procedural 18-joint rig"
 	var is_proc: bool = (rig == null) or (not rig.is_using_imported_model())
+	var tts_voices: Array[Dictionary] = commentary.get_tts_voices() if commentary != null else []
+	var comm_status: String = commentary.get_status_summary() if commentary != null else ""
 	hud.populate_settings(
 		available_models,
 		native_anims,
@@ -156,7 +171,9 @@ func _sync_settings_ui() -> void:
 		player.get_jumpshot_pack_names(),
 		current_settings,
 		summary,
-		is_proc
+		is_proc,
+		tts_voices,
+		comm_status
 	)
 
 
@@ -208,11 +225,25 @@ func _on_settings_preview_requested(slot_key: String) -> void:
 
 func _on_settings_rescan_requested() -> void:
 	_rescan_character_assets()
+	var clip_count: int = 0
+	if commentary != null:
+		commentary.rescan_clips()
+		commentary.refresh_tts_voices()
+		clip_count = commentary.get_loaded_line_count()
 	_apply_all_settings(current_settings, false)
-	hud.show_move_feedback("RESCANNED: %d MODELS • %d EXTERNAL ANIMS" % [
+	hud.show_move_feedback("RESCANNED: %d MODELS • %d ANIMS • %d/%d VOICE CLIPS" % [
 		available_models.size(),
 		available_external_anims.size(),
+		clip_count,
+		ShootaroundStats.LINE_IDS.size(),
 	])
+
+
+func _on_settings_test_commentary_requested() -> void:
+	if commentary == null:
+		return
+	var res: Dictionary = commentary.play_test_callout()
+	hud.show_hype_callout(str(res.get("text", "")), bool(res.get("is_make", true)))
 
 
 func _on_settings_reset_requested() -> void:
@@ -297,10 +328,17 @@ func _on_hoop_shot_made(scored_ball: Node3D, is_clean_swish: bool) -> void:
 func _on_ball_shot_resolved(made: bool, plan: ShotSolver.ShotPlan) -> void:
 	if plan == null:
 		return
+	var show_text: bool = bool(current_settings.get("commentary_show_text", true))
 	if made:
 		var hype: String = stats.record_make(plan.is_three, plan.is_green, plan.is_dunk)
-		hud.show_hype_callout(hype, true)
+		if show_text:
+			hud.show_hype_callout(hype, true)
+		if commentary != null:
+			commentary.play_line(hype, true, plan.is_green, plan.is_dunk)
 	else:
 		var miss_msg: String = stats.record_miss(plan.outcome)
-		hud.show_hype_callout(miss_msg, false)
+		if show_text:
+			hud.show_hype_callout(miss_msg, false)
+		if commentary != null:
+			commentary.play_line(miss_msg, false, false, false)
 	hud.update_stats(stats)

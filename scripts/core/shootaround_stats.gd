@@ -14,6 +14,15 @@ const BRICK_LINES: Array[String] = [
 	"Sakit sa Mata",
 ]
 
+const LINE_IDS: Dictionary = {
+	"Bang!": "make_bang",
+	"Pusa!": "make_pusa",
+	"I lista muna!": "make_ilista",
+	"Patay ka jan": "brick_patay",
+	"Putragis": "brick_putragis",
+	"Sakit sa Mata": "brick_sakit",
+}
+
 var attempts: int = 0
 var makes: int = 0
 var three_attempts: int = 0
@@ -66,3 +75,16 @@ func _pick_non_repeating_index(count: int, last_idx: int) -> int:
 	if idx == last_idx:
 		idx = (idx + 1 + (randi() % (count - 1))) % count
 	return idx
+
+
+static func get_line_id(text: String) -> String:
+	if LINE_IDS.has(text):
+		return str(LINE_IDS[text])
+	var rx := RegEx.new()
+	rx.compile("[^a-z0-9]+")
+	var slug: String = rx.sub(text.strip_edges().to_lower(), "_", true)
+	while slug.begins_with("_"):
+		slug = slug.substr(1)
+	while slug.ends_with("_"):
+		slug = slug.substr(0, slug.length() - 1)
+	return slug

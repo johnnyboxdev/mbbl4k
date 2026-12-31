@@ -17,6 +17,10 @@ static func get_defaults() -> Dictionary:
 		"jumpshot_pack_idx": 0,
 		"camera_mode": 0,
 		"fullscreen": false,
+		"commentary_enabled": true,
+		"commentary_volume": 0.9,
+		"commentary_voice_id": "",
+		"commentary_show_text": true,
 	}
 
 
@@ -37,6 +41,11 @@ static func load_settings() -> Dictionary:
 	data["jumpshot_pack_idx"] = maxi(int(cfg.get_value("gameplay", "jumpshot_pack_idx", data["jumpshot_pack_idx"])), 0)
 	data["camera_mode"] = clampi(int(cfg.get_value("gameplay", "camera_mode", data["camera_mode"])), 0, 1)
 	data["fullscreen"] = bool(cfg.get_value("gameplay", "fullscreen", data["fullscreen"]))
+
+	data["commentary_enabled"] = bool(cfg.get_value("audio", "commentary_enabled", data["commentary_enabled"]))
+	data["commentary_volume"] = clampf(float(cfg.get_value("audio", "commentary_volume", data["commentary_volume"])), 0.0, 1.0)
+	data["commentary_voice_id"] = str(cfg.get_value("audio", "commentary_voice_id", data["commentary_voice_id"]))
+	data["commentary_show_text"] = bool(cfg.get_value("audio", "commentary_show_text", data["commentary_show_text"]))
 	return data
 
 
@@ -55,6 +64,11 @@ static func save_settings(data: Dictionary) -> void:
 	cfg.set_value("gameplay", "jumpshot_pack_idx", maxi(int(data.get("jumpshot_pack_idx", defaults["jumpshot_pack_idx"])), 0))
 	cfg.set_value("gameplay", "camera_mode", clampi(int(data.get("camera_mode", defaults["camera_mode"])), 0, 1))
 	cfg.set_value("gameplay", "fullscreen", bool(data.get("fullscreen", defaults["fullscreen"])))
+
+	cfg.set_value("audio", "commentary_enabled", bool(data.get("commentary_enabled", defaults["commentary_enabled"])))
+	cfg.set_value("audio", "commentary_volume", clampf(float(data.get("commentary_volume", defaults["commentary_volume"])), 0.0, 1.0))
+	cfg.set_value("audio", "commentary_voice_id", str(data.get("commentary_voice_id", defaults["commentary_voice_id"])))
+	cfg.set_value("audio", "commentary_show_text", bool(data.get("commentary_show_text", defaults["commentary_show_text"])))
 
 	var err: Error = cfg.save(SETTINGS_PATH)
 	if err != OK:

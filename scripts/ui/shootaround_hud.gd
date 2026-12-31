@@ -17,6 +17,7 @@ signal settings_rescan_requested()
 signal settings_reset_requested()
 signal menu_visibility_changed(any_open: bool)
 signal open_courts_requested()
+signal settings_test_commentary_requested()
 
 var player_ref: HoopsPlayer
 var camera_ref: Camera3D
@@ -46,6 +47,12 @@ var _shot_speed_label: Label
 var _pack_option: OptionButton
 var _camera_option: OptionButton
 var _fullscreen_check: CheckButton
+var _commentary_enabled_check: CheckButton
+var _commentary_text_check: CheckButton
+var _commentary_vol_slider: HSlider
+var _commentary_vol_label: Label
+var _commentary_voice_option: OptionButton
+var _commentary_status_label: Label
 
 var _updating_settings_ui: bool = false
 var _last_settings_snapshot: Dictionary = {}
@@ -157,7 +164,9 @@ func populate_settings(
 	jumpshot_pack_names: Array[String],
 	settings: Dictionary,
 	model_summary: String,
-	is_procedural: bool
+	is_procedural: bool,
+	tts_voices: Array[Dictionary] = [],
+	commentary_status: String = ""
 ) -> void:
 	if _settings_modal == null:
 		return
@@ -252,6 +261,37 @@ func populate_settings(
 	_camera_option.select(cam_mode)
 
 	_fullscreen_check.button_pressed = bool(settings.get("fullscreen", false))
+
+	# 5. Commentary Audio controls
+	if _commentary_enabled_check != null:
+		_commentary_enabled_check.button_pressed = bool(settings.get("commentary_enabled", true))
+	if _commentary_text_check != null:
+		_commentary_text_check.button_pressed = bool(settings.get("commentary_show_text", true))
+	if _commentary_vol_slider != null:
+		var vol_val: float = clampf(float(settings.get("commentary_volume", 0.9)), 0.0, 1.0)
+		_commentary_vol_slider.value = vol_val
+		if _commentary_vol_label != null:
+			_commentary_vol_label.text = "%d%%" % int(roundf(vol_val * 100.0))
+	if _commentary_voice_option != null:
+		_commentary_voice_option.clear()
+		_commentary_voice_option.add_item("Auto (Best Available)", 0)
+		_commentary_voice_option.set_item_metadata(0, "")
+		var want_voice: String = str(settings.get("commentary_voice_id", ""))
+		var selected_voice_idx: int = 0
+		for i: int in range(tts_voices.size()):
+			var v: Dictionary = tts_voices[i]
+			var vid: String = str(v.get("id", ""))
+			var vname: String = str(v.get("name", vid))
+			var vlang: String = str(v.get("language", ""))
+			var label: String = "%s (%s)" % [vname, vlang] if not vlang.is_empty() else vname
+			_commentary_voice_option.add_item(label, i + 1)
+			_commentary_voice_option.set_item_metadata(i + 1, vid)
+			if vid == want_voice:
+				selected_voice_idx = i + 1
+		_commentary_voice_option.select(selected_voice_idx)
+		_commentary_voice_option.disabled = tts_voices.is_empty()
+	if _commentary_status_label != null:
+		_commentary_status_label.text = commentary_status
 
 	_updating_settings_ui = false
 
@@ -360,6 +400,16 @@ func _emit_settings_from_ui() -> void:
 		out["camera_mode"] = _camera_option.selected
 	if _fullscreen_check != null:
 		out["fullscreen"] = _fullscreen_check.button_pressed
+	if _commentary_enabled_check != null:
+		out["commentary_enabled"] = _commentary_enabled_check.button_pressed
+	if _commentary_text_check != null:
+		out["commentary_show_text"] = _commentary_text_check.button_pressed
+	if _commentary_vol_slider != null:
+		out["commentary_volume"] = _commentary_vol_slider.value
+		if _commentary_vol_label != null:
+			_commentary_vol_label.text = "%d%%" % int(roundf(_commentary_vol_slider.value * 100.0))
+	if _commentary_voice_option != null and _commentary_voice_option.selected >= 0:
+		out["commentary_voice_id"] = str(_commentary_voice_option.get_item_metadata(_commentary_voice_option.selected))
 
 	_last_settings_snapshot = out.duplicate(true)
 	settings_changed.emit(out)
@@ -704,6 +754,82 @@ func _build_settings_drawer(parent: Control) -> void:
 	display_row.add_child(courts_btn)
 	body.add_child(display_row)
 
+	body.add_child(HSeparator.new())
+
+	# --- Section 4: Commentary Audio ---
+	body.add_child(_make_section_label("COMMENTARY AUDIO"))
+
+	var comm_toggle_row := HBoxContainer.new()
+	comm_toggle_row.add_theme_constant_override("separation", 10)
+	_commentary_enabled_check = CheckButton.new()
+	_commentary_enabled_check.text = "Commentary Audio"
+	_commentary_enabled_check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_commentary_enabled_check.toggled.connect(func(_pressed: bool) -> void: _emit_settings_from_ui())
+	comm_toggle_row.add_child(_commentary_enabled_check)
+
+	_commentary_text_check = CheckButton.new()
+	_commentary_text_check.text = "Show Text"
+	_commentary_text_check.toggled.connect(func(_pressed: bool) -> void: _emit_settings_from_ui())
+	comm_toggle_row.add_child(_commentary_text_check)
+	body.add_child(comm_toggle_row)
+
+	var comm_vol_row := HBoxContainer.new()
+	comm_vol_row.add_theme_constant_override("separation", 8)
+	var comm_vol_title := Label.new()
+	comm_vol_title.text = "Voice Volume"
+	comm_vol_title.custom_minimum_size = Vector2(118.0, 0.0)
+	comm_vol_title.add_theme_font_size_override("font_size", 12)
+	comm_vol_title.add_theme_color_override("font_color", Color(0.88, 0.91, 0.96))
+	comm_vol_row.add_child(comm_vol_title)
+
+	_commentary_vol_slider = HSlider.new()
+	_commentary_vol_slider.min_value = 0.0
+	_commentary_vol_slider.max_value = 1.0
+	_commentary_vol_slider.step = 0.05
+	_commentary_vol_slider.value = 0.9
+	_commentary_vol_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_commentary_vol_slider.value_changed.connect(func(_v: float) -> void: _emit_settings_from_ui())
+	comm_vol_row.add_child(_commentary_vol_slider)
+
+	_commentary_vol_label = Label.new()
+	_commentary_vol_label.text = "90%"
+	_commentary_vol_label.custom_minimum_size = Vector2(46.0, 0.0)
+	_commentary_vol_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_commentary_vol_label.add_theme_font_size_override("font_size", 12)
+	_commentary_vol_label.add_theme_color_override("font_color", Color(0.98, 0.80, 0.24))
+	comm_vol_row.add_child(_commentary_vol_label)
+	body.add_child(comm_vol_row)
+
+	var comm_voice_row := HBoxContainer.new()
+	comm_voice_row.add_theme_constant_override("separation", 6)
+	var comm_voice_lbl := Label.new()
+	comm_voice_lbl.text = "TTS Voice"
+	comm_voice_lbl.custom_minimum_size = Vector2(74.0, 0.0)
+	comm_voice_lbl.add_theme_font_size_override("font_size", 12)
+	comm_voice_lbl.add_theme_color_override("font_color", Color(0.88, 0.91, 0.96))
+	comm_voice_row.add_child(comm_voice_lbl)
+
+	_commentary_voice_option = OptionButton.new()
+	_commentary_voice_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_commentary_voice_option.clip_text = true
+	_commentary_voice_option.item_selected.connect(func(_idx: int) -> void: _emit_settings_from_ui())
+	comm_voice_row.add_child(_commentary_voice_option)
+
+	var test_comm_btn := Button.new()
+	test_comm_btn.text = "▶ Test"
+	test_comm_btn.tooltip_text = "Play next commentary callout"
+	test_comm_btn.custom_minimum_size = Vector2(68.0, 0.0)
+	test_comm_btn.pressed.connect(func() -> void: settings_test_commentary_requested.emit())
+	comm_voice_row.add_child(test_comm_btn)
+	body.add_child(comm_voice_row)
+
+	_commentary_status_label = Label.new()
+	_commentary_status_label.text = "Checking voice clips / OS TTS..."
+	_commentary_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_commentary_status_label.add_theme_font_size_override("font_size", 11)
+	_commentary_status_label.add_theme_color_override("font_color", Color(0.70, 0.82, 0.94))
+	body.add_child(_commentary_status_label)
+
 	# Footer
 	outer.add_child(HSeparator.new())
 	var footer := HBoxContainer.new()
@@ -711,7 +837,7 @@ func _build_settings_drawer(parent: Control) -> void:
 	outer.add_child(footer)
 
 	var hint := Label.new()
-	hint.text = "Drop .glb models in assets/characters/ or mods/characters/  •  .glb/.tres/.res anims in assets/animations/ or mods/animations/"
+	hint.text = "Models: assets/characters/ • Anims: assets/animations/ • Voice clips (.wav/.ogg/.mp3): assets/audio/commentary/ or mods/commentary/"
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hint.add_theme_font_size_override("font_size", 10)
